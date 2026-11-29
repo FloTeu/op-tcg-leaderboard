@@ -2,7 +2,7 @@ from datetime import date
 
 from op_tcg.backend.etl.views import MANAGED_VIEWS
 from op_tcg.backend.models.bq_enums import BQDataset
-from op_tcg.backend.models.cardnexus import LatestCardNexusPrice
+from op_tcg.backend.models.cardnexus import LatestCardNexusPrice, CardNexusPriceView
 from op_tcg.backend.models.cards import ExtendedCardData
 from op_tcg.frontend.utils import extract
 
@@ -43,3 +43,50 @@ def test_get_card_data_joins_cardnexus_prices(monkeypatch):
     assert cards[0].cardnexus_tcgplayer_usd == 2.0
     assert cards[0].cardnexus_price_date == date(2026, 11, 27)
     assert (cards[0].cardnexus_tcgplayer_id, cards[0].cardnexus_cardmarket_id) == ("685325", "714443")
+
+
+def _capture_query(monkeypatch, rows):
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj")
+    queries: list[str] = []
+
+    def fake_run_bq_query(query, ttl_hours=None):
+        queries.append(query)
+        return rows
+
+    monkeypatch.setattr(extract, "run_bq_query", fake_run_bq_query)
+    return queries
+
+
+def test_cardnexus_price_view_model_addresses_managed_view():
+    assert (BQDataset.CARDS, CardNexusPriceView.__tablename__) in MANAGED_VIEWS
+
+
+def test_cardnexus_price_development_maps_marketplaces_to_currencies(monkeypatch):
+    queries = _capture_query(monkeypatch, [
+        {"marketplace": "cardmarket", "price_date": date(2026, 11, 24), "price": 1.5},
+        {"marketplace": "cardmarket", "price_date": date(2026, 11, 27), "price": 1.75},
+        {"marketplace": "tcgplayer", "price_date": date(2026, 11, 27), "price": 2.0},
+    ])
+    result = extract.get_cardnexus_price_development_data("OP01-025", days=30)
+
+    assert result == {
+        "eur": [{"date": "2026-11-24", "price": 1.5}, {"date": "2026-11-27", "price": 1.75}],
+        "usd": [{"date": "2026-11-27", "price": 2.0}],
+    }
+    assert "`proj.cards.card_nexus_price_view`" in queries[0]
+    assert "COALESCE(market_value, low)" in queries[0]
+    assert "AND aa_version = 0" in queries[0]
+
+
+def test_cardnexus_price_development_alt_art_filters(monkeypatch):
+    queries = _capture_query(monkeypatch, [])
+    extract.get_cardnexus_price_development_data("OP01-025", aa_version=2)
+    extract.get_cardnexus_price_development_data("OP01-025", include_alt_art=True)
+    assert "AND aa_version = 2" in queries[0]
+    assert "aa_version" not in queries[1].split("WHERE", 1)[1]
+
+
+def test_cardnexus_price_development_rejects_unsafe_card_id(monkeypatch):
+    queries = _capture_query(monkeypatch, [])
+    assert extract.get_cardnexus_price_development_data("OP01-025' OR '1'='1") == {"eur": [], "usd": []}
+    assert queries == []

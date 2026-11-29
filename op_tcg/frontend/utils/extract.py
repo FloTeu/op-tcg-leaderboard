@@ -11,7 +11,7 @@ from op_tcg.backend.etl.load import get_or_create_table, table_exists
 from op_tcg.backend.models.bq_classes import BQTableBaseModel
 from op_tcg.backend.models.cards import LatestCardPrice, CardPopularity, Card, CardReleaseSet, ExtendedCardData, \
     CardCurrency, CardPrice, OPTcgLanguage, CardMarketplaceUrl
-from op_tcg.backend.models.cardnexus import LatestCardNexusPrice
+from op_tcg.backend.models.cardnexus import LatestCardNexusPrice, CardNexusPriceView
 from op_tcg.backend.models.decklists import Decklist
 from op_tcg.backend.models.input import MetaFormat, MetaFormatRegion
 from op_tcg.backend.models.leader import Leader, TournamentWinner, LeaderElo, LeaderExtended
@@ -502,6 +502,51 @@ def get_card_price_development_data(card_id: str, days: int = 90, include_alt_ar
             'price': float(row['price']) if row['price'] is not None else None
         })
     
+    return result
+
+
+_CARD_ID_RE = re.compile(r"^[\w-]+$")
+_CARDNEXUS_MARKETPLACE_TO_CURRENCY = {"cardmarket": "eur", "tcgplayer": "usd"}
+
+
+def get_cardnexus_price_development_data(card_id: str, days: int = 90, include_alt_art: bool = False, aa_version: int | None = None) -> dict[str, list[dict]]:
+    """CardNexus counterpart of get_card_price_development_data, in the same output shape.
+
+    Cardmarket prices are returned under 'eur', TCGplayer prices under 'usd'. The price is the
+    market value, falling back to the low price where CardNexus reports no market value.
+    """
+    result = {'eur': [], 'usd': []}
+    if not _CARD_ID_RE.match(card_id):
+        return result
+
+    if aa_version is not None:
+        aa_filter = f"AND aa_version = {int(aa_version)}"
+    else:
+        aa_filter = "" if include_alt_art else "AND aa_version = 0"
+
+    # Averages across alt art versions only when include_alt_art is set; with a single version this is a pass-through
+    query = f"""
+    SELECT marketplace, date AS price_date, AVG(COALESCE(market_value, low)) AS price
+    FROM `{get_bq_table_id(CardNexusPriceView)}`
+    WHERE card_id = '{card_id}'
+      AND date >= DATE_SUB(CURRENT_DATE(), INTERVAL {int(days)} DAY)
+      AND language = 'en'
+      {aa_filter}
+      AND COALESCE(market_value, low) IS NOT NULL
+    GROUP BY marketplace, price_date
+    ORDER BY marketplace, price_date ASC
+    """
+    # CardNexus prices are only updated twice a week
+    rows = run_bq_query(query, ttl_hours=24.0)
+
+    for row in rows:
+        currency = _CARDNEXUS_MARKETPLACE_TO_CURRENCY.get(row['marketplace'])
+        if currency is None:
+            continue
+        result[currency].append({
+            'date': row['price_date'].isoformat() if hasattr(row['price_date'], 'isoformat') else str(row['price_date']),
+            'price': float(row['price']),
+        })
     return result
 
 

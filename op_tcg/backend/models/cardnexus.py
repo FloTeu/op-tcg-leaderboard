@@ -154,3 +154,22 @@ class LatestCardNexusPrice(BQTableBaseModel, CardNexusLatestPriceFields):
     card_id: str = Field(description="The op tcg card id e.g. OP03-099", primary_key=True)
     language: OPTcgLanguage = Field(description="Language of the card print", primary_key=True)
     aa_version: int = Field(description="Alt art version of the card print", primary_key=True)
+
+
+class CardNexusPriceView(BQTableBaseModel):
+    """Row of the managed view cards.card_nexus_price_view: daily CardNexus Cardmarket/TCGplayer price history of
+    matched card prints. Read-only, used by the frontend to address the view."""
+    _dataset_id: str = BQDataset.CARDS
+
+    card_id: str = Field(description="The op tcg card id e.g. OP03-099", primary_key=True)
+    language: OPTcgLanguage = Field(description="Language of the card print", primary_key=True)
+    aa_version: int = Field(description="Alt art version of the card print", primary_key=True)
+    marketplace: OPTcgMarketplace = Field(description="Pricing source: cardmarket or tcgplayer", primary_key=True)
+    finish: str = Field(description="CardNexus finish of the matched print, e.g. 'Standard' or 'Foil'")
+    date: date_type = Field(description="Calendar date this price applies to", primary_key=True)
+    currency: str | None = Field(default=None, description="Currency code reported for this marketplace")
+    low: float | None = Field(default=None, description="Lowest price")
+    mid: float | None = Field(default=None, description="Mid price")
+    high: float | None = Field(default=None, description="High price")
+    market_value: float | None = Field(default=None, description="Market value price")
+    source: str = Field(description="Always 'cardnexus'")
