@@ -3,9 +3,19 @@ from urllib.parse import quote_plus, urlparse, parse_qs
 from op_tcg.backend.models.cards import LatestCardPrice, CardCurrency, ExtendedCardData
 
 
+TCGPLAYER_AFFILIATE_LINK = "https://partner.tcgplayer.com/6yRDbV"
+
+
+def _tcgplayer_affiliate_url(target_url: str) -> str:
+    return f"{TCGPLAYER_AFFILIATE_LINK}?u={quote_plus(target_url)}"
+
+
 def get_marketplace_link(card: ExtendedCardData, currency: CardCurrency) -> tuple[str, str]:
     """
     Generate the marketplace URL and display text for a card based on currency.
+
+    Direct product links built from the CardNexus-listed marketplace ids take precedence,
+    then the crawled marketplace urls, then a marketplace search as last resort.
 
     Args:
         card: The extended card data object (including id, name, release set, etc.)
@@ -15,7 +25,9 @@ def get_marketplace_link(card: ExtendedCardData, currency: CardCurrency) -> tupl
         A tuple containing (url, display_text)
     """
     if currency == CardCurrency.EURO:
-        if card.marketplace_url_cardmarket:
+        if card.cardnexus_cardmarket_id:
+            url = f"https://www.cardmarket.com/en/OnePiece/Products?idProduct={card.cardnexus_cardmarket_id}"
+        elif card.marketplace_url_cardmarket:
             url = card.marketplace_url_cardmarket
             # # Fix version in url if necessary
             # pattern = re.compile(f"{re.escape(card.id)}-V(\\d+)", re.IGNORECASE)
@@ -30,21 +42,21 @@ def get_marketplace_link(card: ExtendedCardData, currency: CardCurrency) -> tupl
             url = f"https://www.cardmarket.com/en/OnePiece/Products/Search?searchString={query}&category=-1&mode=gallery"
         text = "View on Cardmarket"
     else:
-        affiliate_link = "https://partner.tcgplayer.com/6yRDbV"
-        if card.marketplace_url_tcg_player:
+        if card.cardnexus_tcgplayer_id:
+            url = _tcgplayer_affiliate_url(f"https://www.tcgplayer.com/product/{card.cardnexus_tcgplayer_id}")
+        elif card.marketplace_url_tcg_player:
             url = card.marketplace_url_tcg_player
             # If the URL is a partner link, replace it with our affiliate link
             if "partner.tcgplayer.com" in url:
                 parsed = urlparse(url)
                 qs = parse_qs(parsed.query)
                 if 'u' in qs:
-                    target_url = qs['u'][0]
-                    url = f"{affiliate_link}?u={quote_plus(target_url)}"
+                    url = _tcgplayer_affiliate_url(qs['u'][0])
         else:
             # For TCGplayer use name + set name if available
             q_str = f"{card.name} {card.release_set_name}".strip() if card.release_set_name else card.name
             query = quote_plus(q_str)
-            url = f"{affiliate_link}?u=https://www.tcgplayer.com/search/one-piece-card-game/product?q={query}&productLineName=one-piece-card-game"
+            url = f"{TCGPLAYER_AFFILIATE_LINK}?u=https://www.tcgplayer.com/search/one-piece-card-game/product?q={query}&productLineName=one-piece-card-game"
         text = "View on TCGplayer"
 
     return url, text
