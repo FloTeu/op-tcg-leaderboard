@@ -88,12 +88,6 @@ def test_cardnexus_price_development_alt_art_filters(monkeypatch):
     assert "aa_version" not in queries[1].split("WHERE", 1)[1]
 
 
-def test_cardnexus_price_development_rejects_unsafe_card_id(monkeypatch):
-    queries = _capture_query(monkeypatch, [])
-    assert extract.get_cardnexus_price_development_data("OP01-025' OR '1'='1") == {"eur": [], "usd": []}
-    assert queries == []
-
-
 def test_cardnexus_sealed_price_view_model_addresses_managed_view():
     assert (BQDataset.SEALED, CardNexusSealedPriceView.__tablename__) in MANAGED_VIEWS
 
@@ -113,9 +107,3 @@ def test_cardnexus_sealed_price_history_marketplace_follows_currency(monkeypatch
     assert "sealed_product_id = 'op01-romance-dawn-booster-box'" in queries[0]
     assert f"marketplace = '{marketplace}'" in queries[0]
     assert "COALESCE(market_value, low)" in queries[0]
-
-
-def test_cardnexus_sealed_price_history_rejects_unsafe_product_id(monkeypatch):
-    queries = _capture_query(monkeypatch, [])
-    assert extract.get_cardnexus_sealed_price_history("x' OR '1'='1", CardCurrency.EURO) == []
-    assert queries == []
