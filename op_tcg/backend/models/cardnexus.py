@@ -4,7 +4,7 @@ from pydantic import Field
 
 from op_tcg.backend.models.bq_classes import BQTableBaseModel, UpdateTimestampMixin
 from op_tcg.backend.models.bq_enums import BQDataset
-from op_tcg.backend.models.cards import OPTcgLanguage, OPTcgMarketplace
+from op_tcg.backend.models.cards import OPTcgLanguage, OPTcgMarketplace, CardNexusLatestPriceFields
 
 
 class CardNexusCardProduct(BQTableBaseModel, UpdateTimestampMixin):
@@ -144,3 +144,13 @@ class CardNexusSealedProductMapping(BQTableBaseModel, UpdateTimestampMixin):
     cardmarket_id: str | None = Field(default=None, description="CardNexus-listed Cardmarket product id used for matching")
     matched: bool = Field(description="Whether a confident match to our SealedProduct table was found")
     match_method: str = Field(description="How the match was derived, e.g. 'cardmarket_id', 'no_external_id', 'no_match'")
+
+
+class LatestCardNexusPrice(BQTableBaseModel, CardNexusLatestPriceFields):
+    """Row of the managed view cards.latest_card_nexus_price: one row per matched card print with its latest
+    CardNexus Cardmarket/TCGplayer prices and external ids. Read-only, used by the frontend to address the view."""
+    _dataset_id: str = BQDataset.CARDS
+
+    card_id: str = Field(description="The op tcg card id e.g. OP03-099", primary_key=True)
+    language: OPTcgLanguage = Field(description="Language of the card print", primary_key=True)
+    aa_version: int = Field(description="Alt art version of the card print", primary_key=True)

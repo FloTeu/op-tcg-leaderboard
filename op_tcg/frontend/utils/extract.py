@@ -11,6 +11,7 @@ from op_tcg.backend.etl.load import get_or_create_table, table_exists
 from op_tcg.backend.models.bq_classes import BQTableBaseModel
 from op_tcg.backend.models.cards import LatestCardPrice, CardPopularity, Card, CardReleaseSet, ExtendedCardData, \
     CardCurrency, CardPrice, OPTcgLanguage, CardMarketplaceUrl
+from op_tcg.backend.models.cardnexus import LatestCardNexusPrice
 from op_tcg.backend.models.decklists import Decklist
 from op_tcg.backend.models.input import MetaFormat, MetaFormatRegion
 from op_tcg.backend.models.leader import Leader, TournamentWinner, LeaderElo, LeaderExtended
@@ -141,12 +142,17 @@ def get_card_data(default_language: OPTcgLanguage = OPTcgLanguage.EN) -> list[La
               FROM `{get_bq_table_id(CardMarketplaceUrl)}`
               GROUP BY card_id, language, aa_version
             )
-            SELECT rc.* except(rn), mu.marketplace_url_cardmarket, mu.marketplace_url_tcg_player 
+            SELECT rc.* except(rn), mu.marketplace_url_cardmarket, mu.marketplace_url_tcg_player,
+                   cn.* except(card_id, language, aa_version)
             FROM ranked_cards rc
             LEFT JOIN marketplace_urls mu
-                ON rc.id = mu.card_id 
-                AND rc.language = mu.language 
+                ON rc.id = mu.card_id
+                AND rc.language = mu.language
                 AND rc.aa_version = mu.aa_version
+            LEFT JOIN `{get_bq_table_id(LatestCardNexusPrice)}` cn
+                ON rc.id = cn.card_id
+                AND rc.language = cn.language
+                AND rc.aa_version = cn.aa_version
             WHERE rc.rn = 1
     """, ttl_hours=None)
     return [ExtendedCardData(**d) for d in latest_card_rows]
