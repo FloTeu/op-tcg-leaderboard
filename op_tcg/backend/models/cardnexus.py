@@ -87,8 +87,10 @@ class CardNexusCardProductMapping(BQTableBaseModel, UpdateTimestampMixin):
 
     CardNexus has a single product id covering all of its languages, while our Card
     table has one row per (id, language, aa_version) — so one CardNexus product can
-    map to more than one of our rows (e.g. one for EN, one for JP), hence the PK is
-    (product_id, language) rather than product_id alone.
+    map to more than one of our rows (e.g. one for EN, one for JP). A product can also
+    list one TCGplayer id per finish (e.g. 'Standard' and 'Foil'), each matching a
+    different print on our side, hence the PK is (product_id, language, finish). The
+    finish also selects which of the product's CardNexusPrice rows belong to the match.
 
     Re-derived on every catalog sync by matching on the numeric TCGplayer product id:
     CardNexus lists it per product (`externalIds.tcgplayer`), and our own
@@ -106,6 +108,7 @@ class CardNexusCardProductMapping(BQTableBaseModel, UpdateTimestampMixin):
 
     product_id: str = Field(description="CardNexus product id", primary_key=True)
     language: OPTcgLanguage = Field(description="Our language this row resolves to (CardNexus itself is not split by language)", primary_key=True)
+    finish: str = Field(description="CardNexus finish of the external ids that produced this match, e.g. 'Standard' or 'Foil' (first listed finish if unmatched); joins against CardNexusPrice.finish", primary_key=True)
     card_id: str | None = Field(default=None, description="Matched op tcg card id, None if unmatched")
     aa_version: int | None = Field(default=None, description="Matched card aa_version, None if unmatched")
     tcgplayer_id: str | None = Field(default=None, description="CardNexus-listed TCGplayer product id for the finish that produced this match (or the first listed, if unmatched)")
