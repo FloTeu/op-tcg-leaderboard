@@ -1,9 +1,11 @@
 from datetime import date
 
+import pytest
+
 from op_tcg.backend.etl.views import MANAGED_VIEWS
 from op_tcg.backend.models.bq_enums import BQDataset
-from op_tcg.backend.models.cardnexus import LatestCardNexusPrice, CardNexusPriceView
-from op_tcg.backend.models.cards import ExtendedCardData
+from op_tcg.backend.models.cardnexus import LatestCardNexusPrice, CardNexusPriceView, CardNexusSealedPriceView
+from op_tcg.backend.models.cards import CardCurrency, ExtendedCardData
 from op_tcg.frontend.utils import extract
 
 
@@ -89,4 +91,31 @@ def test_cardnexus_price_development_alt_art_filters(monkeypatch):
 def test_cardnexus_price_development_rejects_unsafe_card_id(monkeypatch):
     queries = _capture_query(monkeypatch, [])
     assert extract.get_cardnexus_price_development_data("OP01-025' OR '1'='1") == {"eur": [], "usd": []}
+    assert queries == []
+
+
+def test_cardnexus_sealed_price_view_model_addresses_managed_view():
+    assert (BQDataset.SEALED, CardNexusSealedPriceView.__tablename__) in MANAGED_VIEWS
+
+
+@pytest.mark.parametrize("currency, marketplace", [
+    (CardCurrency.EURO, "cardmarket"), (CardCurrency.US_DOLLAR, "tcgplayer"),
+])
+def test_cardnexus_sealed_price_history_marketplace_follows_currency(monkeypatch, currency, marketplace):
+    queries = _capture_query(monkeypatch, [
+        {"price_date": date(2026, 11, 24), "price": 95.0},
+        {"price_date": date(2026, 11, 27), "price": 99.5},
+    ])
+    result = extract.get_cardnexus_sealed_price_history("op01-romance-dawn-booster-box", currency, days=30)
+
+    assert result == [{"date": "2026-11-24", "price": 95.0}, {"date": "2026-11-27", "price": 99.5}]
+    assert "`proj.sealed.card_nexus_sealed_price_view`" in queries[0]
+    assert "sealed_product_id = 'op01-romance-dawn-booster-box'" in queries[0]
+    assert f"marketplace = '{marketplace}'" in queries[0]
+    assert "COALESCE(market_value, low)" in queries[0]
+
+
+def test_cardnexus_sealed_price_history_rejects_unsafe_product_id(monkeypatch):
+    queries = _capture_query(monkeypatch, [])
+    assert extract.get_cardnexus_sealed_price_history("x' OR '1'='1", CardCurrency.EURO) == []
     assert queries == []

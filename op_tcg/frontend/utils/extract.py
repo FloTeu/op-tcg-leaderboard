@@ -11,7 +11,7 @@ from op_tcg.backend.etl.load import get_or_create_table, table_exists
 from op_tcg.backend.models.bq_classes import BQTableBaseModel
 from op_tcg.backend.models.cards import LatestCardPrice, CardPopularity, Card, CardReleaseSet, ExtendedCardData, \
     CardCurrency, CardPrice, OPTcgLanguage, CardMarketplaceUrl
-from op_tcg.backend.models.cardnexus import LatestCardNexusPrice, CardNexusPriceView
+from op_tcg.backend.models.cardnexus import LatestCardNexusPrice, CardNexusPriceView, CardNexusSealedPriceView
 from op_tcg.backend.models.decklists import Decklist
 from op_tcg.backend.models.input import MetaFormat, MetaFormatRegion
 from op_tcg.backend.models.leader import Leader, TournamentWinner, LeaderElo, LeaderExtended
@@ -505,7 +505,7 @@ def get_card_price_development_data(card_id: str, days: int = 90, include_alt_ar
     return result
 
 
-_CARD_ID_RE = re.compile(r"^[\w-]+$")
+_SAFE_ID_RE = re.compile(r"^[\w-]+$")
 _CARDNEXUS_MARKETPLACE_TO_CURRENCY = {"cardmarket": "eur", "tcgplayer": "usd"}
 
 
@@ -516,7 +516,7 @@ def get_cardnexus_price_development_data(card_id: str, days: int = 90, include_a
     market value, falling back to the low price where CardNexus reports no market value.
     """
     result = {'eur': [], 'usd': []}
-    if not _CARD_ID_RE.match(card_id):
+    if not _SAFE_ID_RE.match(card_id):
         return result
 
     if aa_version is not None:
@@ -961,6 +961,37 @@ def get_sealed_product_price_history(product_id: str, currency: CardCurrency, da
         if pt in result:
             result[pt].append({'date': date_str, 'price': price})
     return result
+
+
+def get_cardnexus_sealed_price_history(product_id: str, currency: CardCurrency, days: int = 90) -> list[dict]:
+    """CardNexus price history of one of our sealed products, as [{'date', 'price'}, ...] in ascending date order.
+
+    The marketplace follows the currency: Cardmarket for EUR, TCGplayer for USD. The price is the market value,
+    falling back to the low price where CardNexus reports no market value; several finishes are averaged per day.
+    """
+    marketplace = {v: k for k, v in _CARDNEXUS_MARKETPLACE_TO_CURRENCY.items()}.get(str(currency))
+    if marketplace is None or not _SAFE_ID_RE.match(product_id):
+        return []
+
+    query = f"""
+    SELECT date AS price_date, AVG(COALESCE(market_value, low)) AS price
+    FROM `{get_bq_table_id(CardNexusSealedPriceView)}`
+    WHERE sealed_product_id = '{product_id}'
+      AND marketplace = '{marketplace}'
+      AND date >= DATE_SUB(CURRENT_DATE(), INTERVAL {int(days)} DAY)
+      AND COALESCE(market_value, low) IS NOT NULL
+    GROUP BY price_date
+    ORDER BY price_date ASC
+    """
+    # CardNexus prices are only updated twice a week
+    rows = run_bq_query(query, ttl_hours=24.0)
+    return [
+        {
+            'date': row['price_date'].isoformat() if hasattr(row['price_date'], 'isoformat') else str(row['price_date']),
+            'price': float(row['price']),
+        }
+        for row in rows
+    ]
 
 
 def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:

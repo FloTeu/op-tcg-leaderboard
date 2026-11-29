@@ -173,3 +173,24 @@ class CardNexusPriceView(BQTableBaseModel):
     high: float | None = Field(default=None, description="High price")
     market_value: float | None = Field(default=None, description="Market value price")
     source: str = Field(description="Always 'cardnexus'")
+
+
+class CardNexusSealedPriceView(BQTableBaseModel):
+    """Row of the managed view sealed.card_nexus_sealed_price_view: daily CardNexus price history of sealed products,
+    linked to our own SealedProduct where matched. Read-only, used by the frontend to address the view."""
+    _dataset_id: str = BQDataset.SEALED
+
+    product_id: str = Field(description="CardNexus product id", primary_key=True)
+    sealed_product_id: str | None = Field(default=None, description="Matched op tcg SealedProduct.id, None if unmatched")
+    language: OPTcgLanguage | None = Field(default=None, description="Language of the matched SealedProduct row, None if unmatched")
+    name: str | None = Field(default=None, description="Product name from the catalog feed")
+    product_category: str | None = Field(default=None, description="CardNexus product category, e.g. 'booster_box'")
+    marketplace: OPTcgMarketplace = Field(description="Pricing source: cardmarket, tcgplayer or cardnexus", primary_key=True)
+    finish: str = Field(description="CardNexus finish", primary_key=True)
+    date: date_type = Field(description="Calendar date this price applies to", primary_key=True)
+    currency: str | None = Field(default=None, description="Currency code reported for this marketplace")
+    low: float | None = Field(default=None, description="Lowest price")
+    mid: float | None = Field(default=None, description="Mid price")
+    high: float | None = Field(default=None, description="High price")
+    market_value: float | None = Field(default=None, description="Market value price")
+    source: str = Field(description="Always 'cardnexus'")
