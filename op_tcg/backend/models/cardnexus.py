@@ -4,7 +4,7 @@ from pydantic import Field
 
 from op_tcg.backend.models.bq_classes import BQTableBaseModel, UpdateTimestampMixin
 from op_tcg.backend.models.bq_enums import BQDataset
-from op_tcg.backend.models.cards import OPTcgLanguage, OPTcgMarketplace
+from op_tcg.backend.models.cards import OPTcgLanguage, OPTcgMarketplace, CardNexusLatestPriceFields
 
 
 class CardNexusCardProduct(BQTableBaseModel, UpdateTimestampMixin):
@@ -87,8 +87,10 @@ class CardNexusCardProductMapping(BQTableBaseModel, UpdateTimestampMixin):
 
     CardNexus has a single product id covering all of its languages, while our Card
     table has one row per (id, language, aa_version) — so one CardNexus product can
-    map to more than one of our rows (e.g. one for EN, one for JP), hence the PK is
-    (product_id, language) rather than product_id alone.
+    map to more than one of our rows (e.g. one for EN, one for JP). A product can also
+    list one TCGplayer id per finish (e.g. 'Standard' and 'Foil'), each matching a
+    different print on our side, hence the PK is (product_id, language, finish). The
+    finish also selects which of the product's CardNexusPrice rows belong to the match.
 
     Re-derived on every catalog sync by matching on the numeric TCGplayer product id:
     CardNexus lists it per product (`externalIds.tcgplayer`), and our own
@@ -106,6 +108,7 @@ class CardNexusCardProductMapping(BQTableBaseModel, UpdateTimestampMixin):
 
     product_id: str = Field(description="CardNexus product id", primary_key=True)
     language: OPTcgLanguage = Field(description="Our language this row resolves to (CardNexus itself is not split by language)", primary_key=True)
+    finish: str = Field(description="CardNexus finish of the external ids that produced this match, e.g. 'Standard' or 'Foil' (first listed finish if unmatched); joins against CardNexusPrice.finish", primary_key=True)
     card_id: str | None = Field(default=None, description="Matched op tcg card id, None if unmatched")
     aa_version: int | None = Field(default=None, description="Matched card aa_version, None if unmatched")
     tcgplayer_id: str | None = Field(default=None, description="CardNexus-listed TCGplayer product id for the finish that produced this match (or the first listed, if unmatched)")
@@ -141,3 +144,32 @@ class CardNexusSealedProductMapping(BQTableBaseModel, UpdateTimestampMixin):
     cardmarket_id: str | None = Field(default=None, description="CardNexus-listed Cardmarket product id used for matching")
     matched: bool = Field(description="Whether a confident match to our SealedProduct table was found")
     match_method: str = Field(description="How the match was derived, e.g. 'cardmarket_id', 'no_external_id', 'no_match'")
+
+
+class LatestCardNexusPrice(BQTableBaseModel, CardNexusLatestPriceFields):
+    """Row of the managed view cards.latest_card_nexus_price: one row per matched card print with its latest
+    CardNexus Cardmarket/TCGplayer prices and external ids. Read-only, used by the frontend to address the view."""
+    _dataset_id: str = BQDataset.CARDS
+
+    card_id: str = Field(description="The op tcg card id e.g. OP03-099", primary_key=True)
+    language: OPTcgLanguage = Field(description="Language of the card print", primary_key=True)
+    aa_version: int = Field(description="Alt art version of the card print", primary_key=True)
+
+
+class CardNexusPriceView(BQTableBaseModel):
+    """Row of the managed view cards.card_nexus_price_view: daily CardNexus Cardmarket/TCGplayer price history of
+    matched card prints. Read-only, used by the frontend to address the view."""
+    _dataset_id: str = BQDataset.CARDS
+
+    card_id: str = Field(description="The op tcg card id e.g. OP03-099", primary_key=True)
+    language: OPTcgLanguage = Field(description="Language of the card print", primary_key=True)
+    aa_version: int = Field(description="Alt art version of the card print", primary_key=True)
+    marketplace: OPTcgMarketplace = Field(description="Pricing source: cardmarket or tcgplayer", primary_key=True)
+    finish: str = Field(description="CardNexus finish of the matched print, e.g. 'Standard' or 'Foil'")
+    date: date_type = Field(description="Calendar date this price applies to", primary_key=True)
+    currency: str | None = Field(default=None, description="Currency code reported for this marketplace")
+    low: float | None = Field(default=None, description="Lowest price")
+    mid: float | None = Field(default=None, description="Mid price")
+    high: float | None = Field(default=None, description="High price")
+    market_value: float | None = Field(default=None, description="Market value price")
+    source: str = Field(description="Always 'cardnexus'")
