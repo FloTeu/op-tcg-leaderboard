@@ -23,6 +23,7 @@ MANAGED_VIEWS: list[tuple[BQDataset, str]] = [
     (BQDataset.CARDS, "latest_card_price"),
     (BQDataset.CARDS, "card_popularity"),
     (BQDataset.CARDS, "card_nexus_price_view"),
+    (BQDataset.CARDS, "latest_card_nexus_price"),
     (BQDataset.SEALED, "card_nexus_sealed_product_view"),
     (BQDataset.SEALED, "card_nexus_sealed_price_view"),
 ]
