@@ -59,7 +59,19 @@ def test_sealed_chart_shows_only_market_lines_for_both_marketplaces():
     )
     assert _chart_config(chart)["data"] == [
         {"date": "2026-11-25", "market_eur_price": 98.0, "market_usd_price": 108.0},
-        {"date": "2026-11-27", "market_eur_price": None, "market_usd_price": 109.0},
+        # No Cardmarket price on this day: the last known one is carried forward
+        {"date": "2026-11-27", "market_eur_price": 98.0, "market_usd_price": 109.0},
+    ]
+
+
+def test_sealed_chart_keeps_none_before_first_price_of_a_series():
+    chart = create_sealed_price_development_chart(
+        "c", {}, market_data={"eur": [{"date": "2026-11-27", "price": 98.0}],
+                              "usd": [{"date": "2026-11-24", "price": 108.0}]},
+    )
+    assert _chart_config(chart)["data"] == [
+        {"date": "2026-11-24", "market_eur_price": None, "market_usd_price": 108.0},
+        {"date": "2026-11-27", "market_eur_price": 98.0, "market_usd_price": 108.0},
     ]
 
 

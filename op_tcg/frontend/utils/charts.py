@@ -1018,12 +1018,17 @@ def create_sealed_price_development_chart(container_id: str, price_data: dict[st
             'from_price': price_data.get('from', []),
             'trend_price': price_data.get('trend', []),
         }
-    # Date-indexed prices per series, merged on the union of all dates
+    # Date-indexed prices per series, merged on the union of all dates. A series without a price on a date carries
+    # its last known price forward (e.g. one marketplace updated on a day the other wasn't); dates before a
+    # series' first price stay None.
     price_maps = {key: {item['date']: item['price'] for item in items} for key, items in series.items()}
-    chart_data = [
-        {'date': d, **{key: price_map.get(d) for key, price_map in price_maps.items()}}
-        for d in sorted(set().union(*price_maps.values()))
-    ]
+    last_known: dict[str, float | None] = dict.fromkeys(price_maps)
+    chart_data = []
+    for d in sorted(set().union(*price_maps.values())):
+        for key, price_map in price_maps.items():
+            if price_map.get(d) is not None:
+                last_known[key] = price_map[d]
+        chart_data.append({'date': d, **last_known})
 
     config = {'data': chart_data, 'symbol': symbol}
 
