@@ -20,7 +20,7 @@ from op_tcg.backend.models.matches import Match, LeaderWinRate
 from op_tcg.backend.models.tournaments import TournamentStanding, Tournament, TournamentStandingExtended, \
     TournamentDecklist, TournamentExtended
 from op_tcg.backend.utils.utils import timeit
-from op_tcg.frontend.utils.card_price import get_decklist_price
+from op_tcg.frontend.utils.card_price import get_decklist_price, get_sealed_current_price
 from op_tcg.frontend.utils.utils import run_bq_query, bq_string_literal
 
 
@@ -788,11 +788,12 @@ def get_watchlist_aggregate_price_data(card_versions: list[tuple[str, int, int]]
 
 def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str, str, int]], days: int = 90) -> dict[str, list[dict]]:
     """
-    Returns daily aggregated FROM price totals across all watched sealed products,
+    Returns daily aggregated price totals across all watched sealed products,
     weighted by quantity, for both EUR and USD.
 
-    Each product is forward-filled with its last known price, so a day with an
-    incomplete crawl does not drop products out of the total.
+    Each product is valued at its market price (CardNexus: Cardmarket for EUR, TCGplayer for USD) where one is
+    known, otherwise at its FROM price, consistent with get_sealed_watchlist_totals. Both series are forward-filled
+    with their last known price, so a day with an incomplete crawl does not drop products out of the total.
 
     Args:
         product_qty_pairs: list of (product_id, marketplace, quantity) tuples
@@ -806,6 +807,7 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
         return {'eur': [], 'usd': []}
 
     price_tbl = get_bq_table_id(SealedProductPrice).replace(":", ".")
+    cardnexus_tbl = get_bq_table_id(CardNexusSealedPriceView).replace(":", ".")
 
     product_ids = ", ".join(bq_string_literal(pid) for pid, _, _ in product_qty_pairs)
     # Look back beyond the window so a product whose last price predates it still
@@ -819,7 +821,7 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
             STRUCT{f", STRUCT".join(f"({bq_string_literal(pid)} AS product_id, {bq_string_literal(mkt)} AS marketplace, {int(qty)} AS quantity)" for pid, mkt, qty in product_qty_pairs)}
         ])
     ),
-    all_prices AS (
+    from_prices AS (
         -- Newest crawl per product/marketplace/currency/day; the 1:1 shape is
         -- required by the grid join below
         SELECT product_id, marketplace, currency, price_date, price AS avg_price
@@ -841,16 +843,38 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
         )
         WHERE rn = 1
     ),
-    -- Last known price per product/marketplace/currency from before the window,
+    market_prices AS (
+        -- Market value (low price as fallback) per product/currency/day, finishes and languages averaged
+        SELECT
+            sealed_product_id AS product_id,
+            IF(marketplace = 'cardmarket', 'eur', 'usd') AS currency,
+            date AS price_date,
+            AVG(COALESCE(market_value, low)) AS avg_price
+        FROM `{cardnexus_tbl}`
+        WHERE sealed_product_id IN ({product_ids})
+          AND marketplace IN ('cardmarket', 'tcgplayer')
+          AND COALESCE(market_value, low) IS NOT NULL
+          AND date >= DATE_SUB(CURRENT_DATE(), INTERVAL {lookback_days} DAY)
+        GROUP BY product_id, currency, price_date
+    ),
+    all_prices AS (
+        SELECT product_id, marketplace, currency, price_date, avg_price, 'from' AS source FROM from_prices
+        UNION ALL
+        -- Market prices are not per marketplace; attach them to every watched marketplace of the product
+        SELECT mp.product_id, q.marketplace, mp.currency, mp.price_date, mp.avg_price, 'market' AS source
+        FROM market_prices mp
+        JOIN (SELECT DISTINCT product_id, marketplace FROM quantities) q ON q.product_id = mp.product_id
+    ),
+    -- Last known price per product/marketplace/currency/source from before the window,
     -- anchored one day before the window start
     anchor_prices AS (
-        SELECT product_id, marketplace, currency, anchor_date AS price_date, avg_price
+        SELECT product_id, marketplace, currency, source, anchor_date AS price_date, avg_price
         FROM (
             SELECT
-                product_id, marketplace, currency, avg_price,
+                product_id, marketplace, currency, source, avg_price,
                 DATE_SUB(DATE_SUB(CURRENT_DATE(), INTERVAL {days} DAY), INTERVAL 1 DAY) AS anchor_date,
                 ROW_NUMBER() OVER (
-                    PARTITION BY product_id, marketplace, currency ORDER BY price_date DESC
+                    PARTITION BY product_id, marketplace, currency, source ORDER BY price_date DESC
                 ) AS rn
             FROM all_prices
             WHERE price_date < DATE_SUB(CURRENT_DATE(), INTERVAL {days} DAY)
@@ -858,28 +882,32 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
         WHERE rn = 1
     ),
     known_prices AS (
-        SELECT product_id, marketplace, currency, price_date, avg_price
+        SELECT product_id, marketplace, currency, source, price_date, avg_price
         FROM all_prices
         WHERE price_date >= DATE_SUB(CURRENT_DATE(), INTERVAL {days} DAY)
         UNION ALL
-        SELECT product_id, marketplace, currency, price_date, avg_price FROM anchor_prices
+        SELECT product_id, marketplace, currency, source, price_date, avg_price FROM anchor_prices
     ),
     date_spine AS (
         SELECT DISTINCT price_date FROM known_prices
     ),
     grid AS (
-        SELECT s.price_date, q.product_id, q.marketplace, q.quantity, cur AS currency
+        SELECT s.price_date, q.product_id, q.marketplace, q.quantity, cur AS currency, src AS source
         FROM date_spine s
         CROSS JOIN quantities q
         CROSS JOIN UNNEST(['eur', 'usd']) AS cur
+        CROSS JOIN UNNEST(['from', 'market']) AS src
     ),
     filled AS (
         SELECT
             g.price_date,
+            g.product_id,
+            g.marketplace,
             g.currency,
+            g.source,
             g.quantity,
             LAST_VALUE(kp.avg_price IGNORE NULLS) OVER (
-                PARTITION BY g.product_id, g.marketplace, g.currency
+                PARTITION BY g.product_id, g.marketplace, g.currency, g.source
                 ORDER BY g.price_date
                 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
             ) AS price
@@ -888,10 +916,21 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
           ON kp.product_id = g.product_id
          AND kp.marketplace = g.marketplace
          AND kp.currency = g.currency
+         AND kp.source = g.source
          AND kp.price_date = g.price_date
+    ),
+    product_values AS (
+        -- Market price where known, otherwise the FROM price
+        SELECT
+            price_date,
+            currency,
+            ANY_VALUE(quantity) AS quantity,
+            COALESCE(MAX(IF(source = 'market', price, NULL)), MAX(IF(source = 'from', price, NULL))) AS price
+        FROM filled
+        GROUP BY price_date, currency, product_id, marketplace
     )
     SELECT currency, price_date, SUM(price * quantity) AS total_price
-    FROM filled
+    FROM product_values
     WHERE price IS NOT NULL
       AND price_date >= DATE_SUB(CURRENT_DATE(), INTERVAL {days} DAY)
     GROUP BY currency, price_date
@@ -988,6 +1027,22 @@ def get_cardnexus_sealed_price_history(product_id: str, currency: CardCurrency, 
         }
         for row in rows
     ]
+
+
+def get_sealed_watchlist_totals(entries: list[dict]) -> tuple[float, float]:
+    """(EUR, USD) value of sealed watchlist entries, weighted by quantity. Uses the market price where available,
+    otherwise the FROM price; products without any price count as 0."""
+    if not entries:
+        return 0.0, 0.0
+    totals = []
+    for currency in (CardCurrency.EURO, CardCurrency.US_DOLLAR):
+        prices = {(p['id'], p.get('marketplace', 'cardmarket')): get_sealed_current_price(p) or 0.0
+                  for p in get_sealed_product_prices(currency) if p.get('id')}
+        totals.append(sum(
+            prices.get((e.get('product_id', ''), e.get('marketplace', 'cardmarket')), 0.0) * max(1, int(e.get('quantity', 1)))
+            for e in entries
+        ))
+    return totals[0], totals[1]
 
 
 def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:

@@ -110,3 +110,40 @@ def test_sealed_modal_links_to_cardmarket_and_tcgplayer():
     assert "Cardmarket →" in html
     assert "TCGplayer →" in html
     assert "tcgplayer.com%2Fproduct%2F477176" in html
+
+
+def test_sealed_current_price_prefers_market_price():
+    from op_tcg.frontend.utils.card_price import get_sealed_current_price
+    assert get_sealed_current_price({"from_price": 90.0, "market_price": 98.0}) == 98.0
+    assert get_sealed_current_price({"from_price": 90.0, "market_price": None}) == 90.0
+    assert get_sealed_current_price({}) is None
+
+
+def test_sealed_watchlist_totals_use_market_price_and_quantity(monkeypatch):
+    rows = {
+        CardCurrency.EURO: [
+            {"id": "box-a", "marketplace": "cardmarket", "from_price": 90.0, "market_price": 100.0},
+            {"id": "box-b", "marketplace": "cardmarket", "from_price": 50.0, "market_price": None},
+            {"id": "box-c", "marketplace": "cardmarket", "from_price": None, "market_price": None},
+        ],
+        CardCurrency.US_DOLLAR: [
+            {"id": "box-a", "marketplace": "cardmarket", "from_price": 95.0, "market_price": 110.0},
+        ],
+    }
+    monkeypatch.setattr(extract, "get_sealed_product_prices", lambda currency: rows[currency])
+    entries = [
+        {"product_id": "box-a", "marketplace": "cardmarket", "quantity": 2},
+        {"product_id": "box-b", "marketplace": "cardmarket"},
+        {"product_id": "box-c", "marketplace": "cardmarket"},
+    ]
+    assert extract.get_sealed_watchlist_totals(entries) == (250.0, 220.0)
+    assert extract.get_sealed_watchlist_totals([]) == (0.0, 0.0)
+
+
+def test_sealed_watchlist_aggregate_prefers_market_price(monkeypatch):
+    queries = _capture_query(monkeypatch, [])
+    extract.get_sealed_watchlist_aggregate_price_data([("box-a", "cardmarket", 2)], days=30)
+
+    query = queries[0]
+    assert "`proj.sealed.card_nexus_sealed_price_view`" in query
+    assert "COALESCE(MAX(IF(source = 'market', price, NULL)), MAX(IF(source = 'from', price, NULL)))" in query

@@ -28,6 +28,13 @@ def tcgplayer_search_url(search: str) -> str:
     return f"{TCGPLAYER_AFFILIATE_LINK}?u=https://www.tcgplayer.com/search/one-piece-card-game/product?q={quote_plus(search)}&productLineName=one-piece-card-game"
 
 
+def get_sealed_current_price(item: dict) -> float | None:
+    """Current value of a sealed product row of get_sealed_product_prices: the market price where available,
+    otherwise the FROM price (lowest listing)."""
+    market_price = item.get('market_price')
+    return market_price if market_price is not None else item.get('from_price')
+
+
 def get_sealed_marketplace_links(item: dict) -> list[tuple[str, str]]:
     """Cardmarket and TCGplayer links for a sealed product row of get_sealed_product_prices, as (url, marketplace name).
 
