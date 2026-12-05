@@ -984,7 +984,7 @@ class ChartManager {
         const hasReleases = Object.keys(releasesByDate).length > 0;
 
         // Downsample to at most 40 points when the series is dense
-        const SMOOTH_THRESHOLD = 40;
+        const SMOOTH_THRESHOLD = 30;
         const displayData = data.length > SMOOTH_THRESHOLD
             ? this._lttbDownsample(data, SMOOTH_THRESHOLD)
             : data;
@@ -1230,7 +1230,7 @@ class ChartManager {
             showLegend = true,
         } = config;
 
-        const SMOOTH_THRESHOLD = 40;
+        const SMOOTH_THRESHOLD = 30;
         const displayData = data.length > SMOOTH_THRESHOLD
             ? this._lttbDownsample(data, SMOOTH_THRESHOLD,
                 p => p.market_eur_price ?? p.market_usd_price ?? p.from_price ?? p.trend_price ?? 0)
