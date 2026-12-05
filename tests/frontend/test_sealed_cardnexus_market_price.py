@@ -1,0 +1,100 @@
+import json
+import re
+
+import pytest
+from fasthtml.common import to_xml
+
+from op_tcg.backend.models.cards import CardCurrency
+from op_tcg.frontend.components.prices import create_sealed_product_modal, sealed_product_tile
+from op_tcg.frontend.utils import extract
+from op_tcg.frontend.utils.charts import create_sealed_price_development_chart
+
+
+def _capture_query(monkeypatch, rows):
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj")
+    queries: list[str] = []
+
+    def fake_run_bq_query(query, ttl_hours=None):
+        queries.append(query)
+        return rows
+
+    monkeypatch.setattr(extract, "run_bq_query", fake_run_bq_query)
+    return queries
+
+
+@pytest.mark.parametrize("currency, marketplace", [
+    (CardCurrency.EURO, "cardmarket"), (CardCurrency.US_DOLLAR, "tcgplayer"),
+])
+def test_sealed_product_prices_join_latest_cardnexus_market_price(monkeypatch, currency, marketplace):
+    queries = _capture_query(monkeypatch, [])
+    extract.get_sealed_product_prices(currency)
+
+    query = queries[0]
+    assert "`proj.sealed.card_nexus_sealed_price_view`" in query
+    assert f"marketplace = '{marketplace}'" in query
+    assert "COALESCE(market_value, low)" in query
+    assert "cn.market_price" in query
+    # Matched on both product id and language, so EN and JP prints don't mix
+    assert "p.id = cn.sealed_product_id" in query
+    assert "p.language = cn.language" in query
+
+
+def _chart_config(chart: object) -> dict:
+    html = to_xml(chart)
+    match = re.search(r"createSealedPriceChart\(\{", html)
+    assert match, "chart script not rendered"
+    config, _ = json.JSONDecoder().raw_decode(html, match.end() - 1)
+    return config
+
+
+def test_sealed_chart_merges_market_series_on_date_union():
+    chart = create_sealed_price_development_chart(
+        "c",
+        {"from": [{"date": "2026-11-24", "price": 90.0}, {"date": "2026-11-25", "price": 91.0}], "trend": []},
+        market_data=[{"date": "2026-11-25", "price": 98.0}, {"date": "2026-11-27", "price": 99.0}],
+    )
+    data = _chart_config(chart)["data"]
+
+    assert [d["date"] for d in data] == ["2026-11-24", "2026-11-25", "2026-11-27"]
+    assert [d["market_price"] for d in data] == [None, 98.0, 99.0]
+    assert [d["from_price"] for d in data] == [90.0, 91.0, None]
+
+
+def test_sealed_chart_without_market_data_keeps_from_trend():
+    chart = create_sealed_price_development_chart(
+        "c", {"from": [{"date": "2026-11-24", "price": 90.0}], "trend": [{"date": "2026-11-24", "price": 92.0}]},
+    )
+    assert _chart_config(chart)["data"] == [
+        {"date": "2026-11-24", "from_price": 90.0, "trend_price": 92.0, "market_price": None},
+    ]
+
+
+_ITEM = {
+    "id": "op01-romance-dawn-booster-box", "name": "Romance Dawn Booster Box", "product_type": "Booster Box",
+    "language": "en", "marketplace": "cardmarket", "url": "https://example.com",
+    "from_price": 90.0, "trend_price": 92.5, "market_price": 98.25, "market_price_date": "2026-11-27",
+}
+
+
+def test_sealed_tile_shows_market_price():
+    html = to_xml(sealed_product_tile(_ITEM, "€"))
+    assert "MARKET" in html
+    assert "€98.25" in html
+
+
+def test_sealed_tile_without_market_price_shows_dash():
+    html = to_xml(sealed_product_tile({**_ITEM, "market_price": None}, "€"))
+    assert "MARKET" in html
+    assert "€98.25" not in html
+
+
+def test_sealed_modal_shows_market_value_with_date():
+    html = to_xml(create_sealed_product_modal(_ITEM, CardCurrency.EURO))
+    assert "MARKET VALUE" in html
+    assert "€98.25" in html
+    assert "as of 2026-11-27" in html
+    assert "CardNexus" not in html
+
+
+def test_sealed_tile_does_not_mention_data_source():
+    assert "CardNexus" not in to_xml(sealed_product_tile(_ITEM, "€"))

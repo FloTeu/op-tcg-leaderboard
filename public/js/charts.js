@@ -1232,7 +1232,7 @@ class ChartManager {
 
         const SMOOTH_THRESHOLD = 40;
         const displayData = data.length > SMOOTH_THRESHOLD
-            ? this._lttbDownsample(data, SMOOTH_THRESHOLD, p => p.from_price ?? p.trend_price ?? 0)
+            ? this._lttbDownsample(data, SMOOTH_THRESHOLD, p => p.from_price ?? p.trend_price ?? p.market_price ?? 0)
             : data;
 
         this.destroyChart(containerId);
@@ -1249,15 +1249,22 @@ class ChartManager {
                 canvas.height = containerEl.clientHeight;
             }
 
+            // One line per series with data. The CardNexus market value is only reported twice a week,
+            // so its sparse points are joined by spanGaps.
+            const series = [
+                { key: 'from_price', label: 'FROM (lowest listing)', color: '#10B981', fill: 'rgba(16,185,129,0.08)' },
+                { key: 'trend_price', label: 'TREND (30d avg)', color: '#f59e0b', fill: 'rgba(245,158,11,0.08)' },
+                { key: 'market_price', label: 'MARKET VALUE', color: '#38bdf8', fill: 'rgba(56,189,248,0.08)' },
+            ];
             const datasets = [];
-
-            const fromData = displayData.map(d => d.from_price);
-            if (fromData.some(p => p !== null && p !== undefined)) {
+            series.forEach(s => {
+                const values = displayData.map(d => d[s.key] ?? null);
+                if (!values.some(p => p !== null)) return;
                 datasets.push({
-                    label: 'FROM (lowest listing)',
-                    data: fromData,
-                    borderColor: '#10B981',
-                    backgroundColor: 'rgba(16,185,129,0.08)',
+                    label: s.label,
+                    data: values,
+                    borderColor: s.color,
+                    backgroundColor: s.fill,
                     tension: 0.3,
                     pointRadius: 3,
                     pointHoverRadius: 5,
@@ -1265,29 +1272,10 @@ class ChartManager {
                     spanGaps: true,
                     segment: { borderDash: ctx => !ctx.p0.raw || !ctx.p1.raw ? [6,6] : undefined },
                     pointStyle: 'circle',
-                    pointBackgroundColor: fromData.map(p => p === null ? 'transparent' : '#10B981'),
-                    pointBorderColor: fromData.map(() => '#10B981'),
+                    pointBackgroundColor: values.map(p => p === null ? 'transparent' : s.color),
+                    pointBorderColor: s.color,
                 });
-            }
-
-            const trendData = displayData.map(d => d.trend_price);
-            if (trendData.some(p => p !== null && p !== undefined)) {
-                datasets.push({
-                    label: 'TREND (30d avg)',
-                    data: trendData,
-                    borderColor: '#f59e0b',
-                    backgroundColor: 'rgba(245,158,11,0.08)',
-                    tension: 0.3,
-                    pointRadius: 3,
-                    pointHoverRadius: 5,
-                    borderWidth: 2,
-                    spanGaps: true,
-                    segment: { borderDash: ctx => !ctx.p0.raw || !ctx.p1.raw ? [6,6] : undefined },
-                    pointStyle: 'circle',
-                    pointBackgroundColor: trendData.map(p => p === null ? 'transparent' : '#f59e0b'),
-                    pointBorderColor: trendData.map(() => '#f59e0b'),
-                });
-            }
+            });
 
             const chart = new Chart(canvas, {
                 type: 'line',

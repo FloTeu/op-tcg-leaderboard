@@ -11,6 +11,7 @@ from op_tcg.frontend.utils.extract import (
     get_tournament_decklist_data,
     get_card_price_development_data,
     get_sealed_product_price_history,
+    get_cardnexus_sealed_price_history,
 )
 from op_tcg.frontend.utils.charts import create_line_chart, create_leader_win_rate_radar_chart, create_card_occurrence_streaming_chart, create_price_development_chart, create_sealed_price_development_chart
 from op_tcg.frontend.utils.win_rate import get_radar_chart_data
@@ -483,7 +484,8 @@ def setup_api_routes(rt):
 
         try:
             price_data = get_sealed_product_price_history(product_id, currency, days)
-            if not price_data.get('from') and not price_data.get('trend'):
+            market_data = get_cardnexus_sealed_price_history(product_id, currency, days)
+            if not price_data.get('from') and not price_data.get('trend') and not market_data:
                 return ft.Div(
                     ft.P(f"No price history available for the last {days} days.",
                          style="font-family:'Barlow',sans-serif; color:#475569; text-align:center; padding:32px 0;"),
@@ -492,6 +494,7 @@ def setup_api_routes(rt):
                 container_id=f"sealed-price-chart-{product_id}-{days}",
                 price_data=price_data,
                 symbol=symbol,
+                market_data=market_data,
             )
         except Exception as e:
             return ft.Div(f"Error loading price chart: {str(e)}", cls="text-red-400")

@@ -504,6 +504,7 @@ def get_card_price_development_data(card_id: str, days: int = 90, include_alt_ar
 
 
 _CARDNEXUS_MARKETPLACE_TO_CURRENCY = {"cardmarket": "eur", "tcgplayer": "usd"}
+_CURRENCY_TO_CARDNEXUS_MARKETPLACE = {v: k for k, v in _CARDNEXUS_MARKETPLACE_TO_CURRENCY.items()}
 
 
 def get_cardnexus_price_development_data(card_id: str, days: int = 90, include_alt_art: bool = False, aa_version: int | None = None) -> dict[str, list[dict]]:
@@ -963,7 +964,7 @@ def get_cardnexus_sealed_price_history(product_id: str, currency: CardCurrency, 
     The marketplace follows the currency: Cardmarket for EUR, TCGplayer for USD. The price is the market value,
     falling back to the low price where CardNexus reports no market value; several finishes are averaged per day.
     """
-    marketplace = {v: k for k, v in _CARDNEXUS_MARKETPLACE_TO_CURRENCY.items()}.get(str(currency))
+    marketplace = _CURRENCY_TO_CARDNEXUS_MARKETPLACE.get(str(currency))
     if marketplace is None:
         return []
 
@@ -989,9 +990,16 @@ def get_cardnexus_sealed_price_history(product_id: str, currency: CardCurrency, 
 
 
 def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
+    """Latest FROM/TREND price per sealed product, plus the latest CardNexus market value as market_price.
+
+    The CardNexus marketplace follows the currency (Cardmarket for EUR, TCGplayer for USD). market_price is the
+    market value, falling back to the low price, averaged over finishes; None where the product is unmatched.
+    """
     from op_tcg.backend.models.sealed import SealedProduct, SealedProductPrice
     product_tbl = get_bq_table_id(SealedProduct).replace(":", ".")
     price_tbl = get_bq_table_id(SealedProductPrice).replace(":", ".")
+    cardnexus_tbl = get_bq_table_id(CardNexusSealedPriceView).replace(":", ".")
+    cardnexus_marketplace = _CURRENCY_TO_CARDNEXUS_MARKETPLACE[str(currency)]
 
     query = f"""
     WITH ranked AS (
@@ -1016,6 +1024,19 @@ def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
         FROM ranked
         WHERE rn = 1
         GROUP BY product_id, marketplace
+    ),
+    cardnexus_latest AS (
+        SELECT
+            sealed_product_id,
+            language,
+            date AS market_price_date,
+            AVG(COALESCE(market_value, low)) AS market_price
+        FROM `{cardnexus_tbl}`
+        WHERE sealed_product_id IS NOT NULL
+          AND marketplace = '{cardnexus_marketplace}'
+          AND COALESCE(market_value, low) IS NOT NULL
+        GROUP BY sealed_product_id, language, date
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY sealed_product_id, language ORDER BY date DESC) = 1
     )
     SELECT
         p.id,
@@ -1028,11 +1049,16 @@ def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
         p.release_date,
         p.marketplace,
         lp.from_price,
-        lp.trend_price
+        lp.trend_price,
+        cn.market_price,
+        cn.market_price_date
     FROM `{product_tbl}` p
     LEFT JOIN latest_prices lp
         ON p.id = lp.product_id
         AND p.marketplace = lp.marketplace
+    LEFT JOIN cardnexus_latest cn
+        ON p.id = cn.sealed_product_id
+        AND p.language = cn.language
     ORDER BY p.product_type, COALESCE(p.release_date, DATE('2000-01-01')) DESC
     """
     return run_bq_query(query, ttl_hours=1.0)

@@ -13,6 +13,13 @@ _SEALED_TYPE_CONFIG = {
     SealedProductType.PRECONSTRUCTED_DECK: {'label': 'Starter Deck', 'color': '#38bdf8', 'bg': 'rgba(56,189,248,0.10)', 'border': 'rgba(56,189,248,0.30)'},
     SealedProductType.PROMO: {'label': 'Sealed', 'color': '#475569', 'bg': 'rgba(71,85,105,0.12)', 'border': 'rgba(71,85,105,0.35)'},
 }
+_MARKET_PRICE_COLOR = "#38bdf8"
+
+
+def _fmt_price(symbol: str, price: float | None) -> str:
+    return f"{symbol}{price:.2f}" if price is not None else "—"
+
+
 _SEALED_TYPE_ORDER = [SealedProductType.BOOSTER_BOX, SealedProductType.BOOSTER_CASE, SealedProductType.PRECONSTRUCTED_DECK, SealedProductType.PROMO]
 
 def price_tile(item: dict, currency: CardCurrency, card_id2card_data: Dict[str, Dict[int, ExtendedCardData]] | None = None) -> ft.Div:
@@ -106,6 +113,8 @@ def create_sealed_product_modal(item: dict, currency: CardCurrency, is_in_watchl
     product_type = SealedProductType(item.get('product_type', SealedProductType.PROMO))
     from_price = item.get('from_price')
     trend_price = item.get('trend_price')
+    market_price = item.get('market_price')
+    market_price_date = item.get('market_price_date')
     image_url = item.get('gcs_image_url') or item.get('image_url')
     url = item.get('url', '#')
     language = str(item.get('language', 'en')).upper()
@@ -114,8 +123,9 @@ def create_sealed_product_modal(item: dict, currency: CardCurrency, is_in_watchl
     product_id = item.get('id', '')
 
     cfg = _SEALED_TYPE_CONFIG.get(product_type, _SEALED_TYPE_CONFIG[SealedProductType.PROMO])
-    from_str = f"{symbol}{from_price:.2f}" if from_price is not None else "—"
-    trend_str = f"{symbol}{trend_price:.2f}" if trend_price is not None else "—"
+    from_str = _fmt_price(symbol, from_price)
+    trend_str = _fmt_price(symbol, trend_price)
+    market_str = _fmt_price(symbol, market_price)
     release_str = str(release_date) if release_date else "—"
     currency_val = currency.value
 
@@ -232,6 +242,15 @@ def create_sealed_product_modal(item: dict, currency: CardCurrency, is_in_watchl
                         ft.Span(from_str, style="font-family:'Share Tech Mono',monospace; font-size:1rem; color:#10b981; font-weight:700;"),
                         style=_row,
                     ),
+                    ft.Div(
+                        ft.Div(
+                            ft.Span("MARKET VALUE", style=_label),
+                            ft.Span(f"as of {market_price_date}" if market_price_date else "",
+                                    style="font-family:'Barlow',sans-serif; font-size:0.65rem; color:#475569; display:block;"),
+                        ),
+                        ft.Span(market_str, style=f"font-family:'Share Tech Mono',monospace; font-size:1rem; color:{_MARKET_PRICE_COLOR}; font-weight:700;"),
+                        style=_row,
+                    ),
                     # ft.Div(
                     #     ft.Span("TREND (30d)", style=_label),
                     #     ft.Span(trend_str, style="font-family:'Share Tech Mono',monospace; font-size:1rem; color:#f59e0b; font-weight:700;"),
@@ -344,6 +363,7 @@ def sealed_product_tile(item: dict, symbol: str, currency: CardCurrency = CardCu
     product_type = SealedProductType(item.get('product_type', SealedProductType.PROMO))
     from_price = item.get('from_price')
     trend_price = item.get('trend_price')
+    market_price = item.get('market_price')
     image_url = item.get('gcs_image_url')
     url = item.get('url', '#')
     language = str(item.get('language', 'en')).upper()[:2]
@@ -351,8 +371,9 @@ def sealed_product_tile(item: dict, symbol: str, currency: CardCurrency = CardCu
     currency_val = currency.value
 
     cfg = _SEALED_TYPE_CONFIG.get(product_type)
-    from_str = f"{symbol}{from_price:.2f}" if from_price is not None else "—"
-    trend_str = f"{symbol}{trend_price:.2f}" if trend_price is not None else "—"
+    from_str = _fmt_price(symbol, from_price)
+    trend_str = _fmt_price(symbol, trend_price)
+    market_str = _fmt_price(symbol, market_price)
 
     img_child = ft.Img(
         src=image_url, alt=name,
@@ -390,7 +411,12 @@ def sealed_product_tile(item: dict, symbol: str, currency: CardCurrency = CardCu
                     ft.Span("TREND", style="font-family:'Bebas Neue',sans-serif; font-size:0.55rem; letter-spacing:0.1em; color:#475569; display:block; margin-bottom:1px;"),
                     ft.Span(trend_str, style="font-family:'Share Tech Mono',monospace; font-size:0.9rem; color:#f59e0b; font-weight:700;"),
                 ),
-                cls="flex justify-between mb-3",
+                ft.Div(
+                    ft.Span("MARKET", style="font-family:'Bebas Neue',sans-serif; font-size:0.55rem; letter-spacing:0.1em; color:#475569; display:block; margin-bottom:1px;"),
+                    ft.Span(market_str, style=f"font-family:'Share Tech Mono',monospace; font-size:0.9rem; color:{_MARKET_PRICE_COLOR}; font-weight:700;"),
+                    title="Market value",
+                ),
+                cls="flex justify-between gap-2 mb-3",
             ),
             ft.Span(
                 "View details →",

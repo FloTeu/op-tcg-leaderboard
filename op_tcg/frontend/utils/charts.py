@@ -1000,17 +1000,23 @@ def create_price_development_chart(container_id: str, price_data: dict[str, list
     )
 
 
-def create_sealed_price_development_chart(container_id: str, price_data: dict[str, list[dict]], symbol: str = "€") -> ft.Div:
-    """Creates a FROM/TREND price chart for sealed products using Chart.js."""
-    from_data = price_data.get('from', [])
-    trend_data = price_data.get('trend', [])
+def create_sealed_price_development_chart(container_id: str, price_data: dict[str, list[dict]], symbol: str = "€",
+                                          market_data: list[dict] | None = None) -> ft.Div:
+    """Creates a FROM/TREND price chart for sealed products using Chart.js.
 
-    all_dates = sorted({item['date'] for item in from_data + trend_data})
-
-    from_map = {item['date']: item['price'] for item in from_data}
-    trend_map = {item['date']: item['price'] for item in trend_data}
-
-    chart_data = [{'date': d, 'from_price': from_map.get(d), 'trend_price': trend_map.get(d)} for d in all_dates]
+    market_data: optional CardNexus market value history as [{'date', 'price'}, ...], drawn as an additional line.
+    """
+    series = {
+        'from_price': price_data.get('from', []),
+        'trend_price': price_data.get('trend', []),
+        'market_price': market_data or [],
+    }
+    # Date-indexed prices per series, merged on the union of all dates
+    price_maps = {key: {item['date']: item['price'] for item in items} for key, items in series.items()}
+    chart_data = [
+        {'date': d, **{key: price_map.get(d) for key, price_map in price_maps.items()}}
+        for d in sorted(set().union(*price_maps.values()))
+    ]
 
     config = {'data': chart_data, 'symbol': symbol}
 
