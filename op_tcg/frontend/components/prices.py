@@ -14,7 +14,7 @@ _SEALED_TYPE_CONFIG = {
     SealedProductType.PROMO: {'label': 'Sealed', 'color': '#475569', 'bg': 'rgba(71,85,105,0.12)', 'border': 'rgba(71,85,105,0.35)'},
 }
 _MARKET_PRICE_COLOR = "#38bdf8"
-_MARKETPLACE_LINK_COLORS = {"Cardmarket": "#10b981", "TCGplayer": "#38bdf8"}
+_MARKETPLACE_LINK_COLORS = {"Cardmarket": "#10b981", "TCGplayer": "#38bdf8", "CardNexus": "#ff4dff"}
 
 
 def _fmt_price(symbol: str, price: float | None) -> str:

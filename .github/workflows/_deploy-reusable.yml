@@ -160,6 +160,7 @@ jobs:
             --execution-environment=gen2
           env_vars: |
             CANONICAL_HOST=${{ vars.CANONICAL_HOST }}
+            CARDNEXUS_MEDIA_PARTNER_ID=${{ vars.CARDNEXUS_MEDIA_PARTNER_ID }}
             CACHE_WARM_INTERVAL_HOURS=0
             GOOGLE_CLOUD_PROJECT=${{ secrets.PROJECT }}
             GOOGLE_FORM_FEEDBACK_URL=${{ secrets.GOOGLE_FORM_FEEDBACK_URL }}

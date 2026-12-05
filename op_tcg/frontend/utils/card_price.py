@@ -1,9 +1,12 @@
+import os
 import re
-from urllib.parse import quote_plus, urlparse, parse_qs
+from urllib.parse import quote, quote_plus, urlparse, parse_qs
 from op_tcg.backend.models.cards import LatestCardPrice, CardCurrency, ExtendedCardData
 
 
 TCGPLAYER_AFFILIATE_LINK = "https://partner.tcgplayer.com/6yRDbV"
+# CardNexus media partner id for affiliate links, configured per environment; CardNexus links are hidden when unset
+CARDNEXUS_MEDIA_PARTNER_ID_ENV = "CARDNEXUS_MEDIA_PARTNER_ID"
 
 
 def _tcgplayer_affiliate_url(target_url: str) -> str:
@@ -28,6 +31,25 @@ def tcgplayer_search_url(search: str) -> str:
     return f"{TCGPLAYER_AFFILIATE_LINK}?u=https://www.tcgplayer.com/search/one-piece-card-game/product?q={quote_plus(search)}&productLineName=one-piece-card-game"
 
 
+def _cardnexus_affiliate_url(path: str) -> str | None:
+    """CardNexus url via our media partner link, or None if no media partner id is configured."""
+    media_partner_id = os.environ.get(CARDNEXUS_MEDIA_PARTNER_ID_ENV)
+    if not media_partner_id:
+        return None
+    return f"https://af.cardnexus.link/{media_partner_id}/{path}"
+
+
+def cardnexus_product_url(cardnexus_product_id: str) -> str | None:
+    """CardNexus product page via our media partner link, or None if no media partner id is configured."""
+    return _cardnexus_affiliate_url(f"cn/{quote(str(cardnexus_product_id), safe='')}")
+
+
+def cardnexus_search_url(search: str) -> str | None:
+    """CardNexus search via our media partner link, or None if no media partner id is configured.
+    The search terms form a single path segment, so they are percent-encoded (spaces as %20)."""
+    return _cardnexus_affiliate_url(quote(search, safe=''))
+
+
 def get_sealed_current_price(item: dict) -> float | None:
     """Current value of a sealed product row of get_sealed_product_prices: the market price where available,
     otherwise the FROM price (lowest listing)."""
@@ -36,10 +58,11 @@ def get_sealed_current_price(item: dict) -> float | None:
 
 
 def get_sealed_marketplace_links(item: dict) -> list[tuple[str, str]]:
-    """Cardmarket and TCGplayer links for a sealed product row of get_sealed_product_prices, as (url, marketplace name).
+    """Marketplace links for a sealed product row of get_sealed_product_prices, as (url, marketplace name).
 
-    Prefers the crawled product url of the product's own marketplace, then a direct product link from the
-    matched marketplace id, then a marketplace search by product name.
+    Cardmarket and TCGplayer prefer the crawled product url of the product's own marketplace, then a direct product
+    link from the matched marketplace id, then a marketplace search by product name. CardNexus links the matched
+    product, otherwise searches by product name; it is added only when a media partner id is configured.
     """
     name = item.get('name') or item.get('id') or ''
     own_marketplace, own_url = item.get('marketplace'), item.get('url')
@@ -58,7 +81,12 @@ def get_sealed_marketplace_links(item: dict) -> list[tuple[str, str]]:
     else:
         tcgplayer_url = tcgplayer_search_url(name)
 
-    return [(cardmarket_url, "Cardmarket"), (tcgplayer_url, "TCGplayer")]
+    links = [(cardmarket_url, "Cardmarket"), (tcgplayer_url, "TCGplayer")]
+    cardnexus_url = (cardnexus_product_url(item['cardnexus_product_id']) if item.get('cardnexus_product_id')
+                     else cardnexus_search_url(name))
+    if cardnexus_url:
+        links.append((cardnexus_url, "CardNexus"))
+    return links
 
 
 def get_marketplace_link(card: ExtendedCardData, currency: CardCurrency) -> tuple[str, str]:

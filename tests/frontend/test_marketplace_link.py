@@ -66,3 +66,21 @@ def test_sealed_links_fall_back_to_search_by_name():
     assert "Products/Search?searchString=Pillars+of+Strength+Booster+Box" in links["Cardmarket"]
     assert links["TCGplayer"].startswith(f"{TCGPLAYER_AFFILIATE_LINK}?u=https://www.tcgplayer.com/search/")
     assert "Pillars+of+Strength+Booster+Box" in links["TCGplayer"]
+
+
+def test_sealed_links_add_cardnexus_affiliate_link_when_partner_id_set(monkeypatch):
+    monkeypatch.setenv("CARDNEXUS_MEDIA_PARTNER_ID", "mp123")
+    links = dict((name, url) for url, name in get_sealed_marketplace_links({**_SEALED, "cardnexus_product_id": "152375"}))
+    assert links["CardNexus"] == "https://af.cardnexus.link/mp123/cn/152375"
+
+
+def test_sealed_links_cardnexus_falls_back_to_search_by_name(monkeypatch):
+    monkeypatch.setenv("CARDNEXUS_MEDIA_PARTNER_ID", "mp123")
+    links = dict((name, url) for url, name in get_sealed_marketplace_links(_SEALED))
+    assert links["CardNexus"] == "https://af.cardnexus.link/mp123/Pillars%20of%20Strength%20Booster%20Box"
+
+
+def test_sealed_links_skip_cardnexus_without_partner_id(monkeypatch):
+    monkeypatch.delenv("CARDNEXUS_MEDIA_PARTNER_ID", raising=False)
+    for item in (_SEALED, {**_SEALED, "cardnexus_product_id": "152375"}):
+        assert "CardNexus" not in [name for _, name in get_sealed_marketplace_links(item)]

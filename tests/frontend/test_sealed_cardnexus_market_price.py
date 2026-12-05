@@ -40,6 +40,7 @@ def test_sealed_product_prices_join_latest_cardnexus_market_price(monkeypatch, c
     # Marketplace ids for direct product links
     assert "`proj.sealed.card_nexus_sealed_product_mapping`" in query
     assert "ids.cardmarket_id" in query and "ids.tcgplayer_id" in query
+    assert "ids.cardnexus_product_id" in query
 
 
 def _chart_config(chart: object) -> dict:
@@ -104,7 +105,9 @@ def test_sealed_tile_without_market_price_shows_dash():
     assert "€98.25" not in html
 
 
-def test_sealed_modal_shows_market_value_with_date():
+def test_sealed_modal_shows_market_value_with_date(monkeypatch):
+    # Without a media partner id there is no CardNexus marketplace button, so any mention would be the data source
+    monkeypatch.delenv("CARDNEXUS_MEDIA_PARTNER_ID", raising=False)
     html = to_xml(create_sealed_product_modal(_ITEM, CardCurrency.EURO))
     assert "MARKET VALUE" in html
     assert "€98.25" in html
