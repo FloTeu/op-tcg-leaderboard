@@ -484,8 +484,8 @@ def setup_api_routes(rt):
 
         try:
             price_data = get_sealed_product_price_history(product_id, currency, days)
-            market_data = get_cardnexus_sealed_price_history(product_id, currency, days)
-            if not price_data.get('from') and not price_data.get('trend') and not market_data:
+            market_data = get_cardnexus_sealed_price_history(product_id, days)
+            if not any(price_data.get(k) for k in ('from', 'trend')) and not any(market_data.values()):
                 return ft.Div(
                     ft.P(f"No price history available for the last {days} days.",
                          style="font-family:'Barlow',sans-serif; color:#475569; text-align:center; padding:32px 0;"),

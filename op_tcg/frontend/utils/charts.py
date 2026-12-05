@@ -1001,16 +1001,23 @@ def create_price_development_chart(container_id: str, price_data: dict[str, list
 
 
 def create_sealed_price_development_chart(container_id: str, price_data: dict[str, list[dict]], symbol: str = "€",
-                                          market_data: list[dict] | None = None) -> ft.Div:
-    """Creates a FROM/TREND price chart for sealed products using Chart.js.
+                                          market_data: dict[str, list[dict]] | None = None) -> ft.Div:
+    """Creates a sealed product price chart using Chart.js.
 
-    market_data: optional CardNexus market value history as [{'date', 'price'}, ...], drawn as an additional line.
+    market_data: optional market value history as {'eur': [{'date', 'price'}, ...], 'usd': [...]}. If it holds any
+    prices, only the market lines are drawn (Cardmarket € and TCGplayer $); otherwise the FROM/TREND lines of
+    price_data in the given currency.
     """
-    series = {
-        'from_price': price_data.get('from', []),
-        'trend_price': price_data.get('trend', []),
-        'market_price': market_data or [],
-    }
+    if market_data and any(market_data.values()):
+        series = {
+            'market_eur_price': market_data.get('eur', []),
+            'market_usd_price': market_data.get('usd', []),
+        }
+    else:
+        series = {
+            'from_price': price_data.get('from', []),
+            'trend_price': price_data.get('trend', []),
+        }
     # Date-indexed prices per series, merged on the union of all dates
     price_maps = {key: {item['date']: item['price'] for item in items} for key, items in series.items()}
     chart_data = [

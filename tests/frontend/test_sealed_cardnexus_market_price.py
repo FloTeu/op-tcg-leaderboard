@@ -50,26 +50,26 @@ def _chart_config(chart: object) -> dict:
     return config
 
 
-def test_sealed_chart_merges_market_series_on_date_union():
+def test_sealed_chart_shows_only_market_lines_for_both_marketplaces():
     chart = create_sealed_price_development_chart(
         "c",
-        {"from": [{"date": "2026-11-24", "price": 90.0}, {"date": "2026-11-25", "price": 91.0}], "trend": []},
-        market_data=[{"date": "2026-11-25", "price": 98.0}, {"date": "2026-11-27", "price": 99.0}],
-    )
-    data = _chart_config(chart)["data"]
-
-    assert [d["date"] for d in data] == ["2026-11-24", "2026-11-25", "2026-11-27"]
-    assert [d["market_price"] for d in data] == [None, 98.0, 99.0]
-    assert [d["from_price"] for d in data] == [90.0, 91.0, None]
-
-
-def test_sealed_chart_without_market_data_keeps_from_trend():
-    chart = create_sealed_price_development_chart(
-        "c", {"from": [{"date": "2026-11-24", "price": 90.0}], "trend": [{"date": "2026-11-24", "price": 92.0}]},
+        {"from": [{"date": "2026-11-24", "price": 90.0}], "trend": [{"date": "2026-11-24", "price": 92.0}]},
+        market_data={"eur": [{"date": "2026-11-25", "price": 98.0}],
+                     "usd": [{"date": "2026-11-25", "price": 108.0}, {"date": "2026-11-27", "price": 109.0}]},
     )
     assert _chart_config(chart)["data"] == [
-        {"date": "2026-11-24", "from_price": 90.0, "trend_price": 92.0, "market_price": None},
+        {"date": "2026-11-25", "market_eur_price": 98.0, "market_usd_price": 108.0},
+        {"date": "2026-11-27", "market_eur_price": None, "market_usd_price": 109.0},
     ]
+
+
+@pytest.mark.parametrize("market_data", [None, {"eur": [], "usd": []}])
+def test_sealed_chart_without_market_data_shows_from_trend(market_data):
+    chart = create_sealed_price_development_chart(
+        "c", {"from": [{"date": "2026-11-24", "price": 90.0}], "trend": [{"date": "2026-11-24", "price": 92.0}]},
+        market_data=market_data,
+    )
+    assert _chart_config(chart)["data"] == [{"date": "2026-11-24", "from_price": 90.0, "trend_price": 92.0}]
 
 
 _ITEM = {

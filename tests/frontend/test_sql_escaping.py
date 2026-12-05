@@ -41,7 +41,7 @@ def queries(monkeypatch):
     lambda: extract.get_card_price_development_data(PAYLOAD),
     lambda: extract.get_cardnexus_price_development_data(PAYLOAD),
     lambda: extract.get_sealed_product_price_history(PAYLOAD, CardCurrency.EURO),
-    lambda: extract.get_cardnexus_sealed_price_history(PAYLOAD, CardCurrency.EURO),
+    lambda: extract.get_cardnexus_sealed_price_history(PAYLOAD),
     lambda: extract.get_watchlist_price_changes([(PAYLOAD, 0)]),
     lambda: extract.get_watchlist_aggregate_price_data([(PAYLOAD, 0, 2)]),
     lambda: extract.get_sealed_watchlist_aggregate_price_data([(PAYLOAD, PAYLOAD, 1)]),

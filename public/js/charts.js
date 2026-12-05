@@ -1232,7 +1232,8 @@ class ChartManager {
 
         const SMOOTH_THRESHOLD = 40;
         const displayData = data.length > SMOOTH_THRESHOLD
-            ? this._lttbDownsample(data, SMOOTH_THRESHOLD, p => p.from_price ?? p.trend_price ?? p.market_price ?? 0)
+            ? this._lttbDownsample(data, SMOOTH_THRESHOLD,
+                p => p.market_eur_price ?? p.market_usd_price ?? p.from_price ?? p.trend_price ?? 0)
             : data;
 
         this.destroyChart(containerId);
@@ -1249,12 +1250,13 @@ class ChartManager {
                 canvas.height = containerEl.clientHeight;
             }
 
-            // One line per series with data. The CardNexus market value is only reported twice a week,
-            // so its sparse points are joined by spanGaps.
+            // One line per series with data. The server sends either the market value lines (both marketplaces,
+            // only reported twice a week, so sparse points are joined by spanGaps) or the FROM/TREND lines.
             const series = [
-                { key: 'from_price', label: 'FROM (lowest listing)', color: '#10B981', fill: 'rgba(16,185,129,0.08)' },
-                { key: 'trend_price', label: 'TREND (30d avg)', color: '#f59e0b', fill: 'rgba(245,158,11,0.08)' },
-                { key: 'market_price', label: 'MARKET VALUE', color: '#38bdf8', fill: 'rgba(56,189,248,0.08)' },
+                { key: 'market_eur_price', label: 'Cardmarket (€)', symbol: '€', color: '#10B981', fill: 'rgba(16,185,129,0.08)' },
+                { key: 'market_usd_price', label: 'TCGplayer ($)', symbol: '$', color: '#38bdf8', fill: 'rgba(56,189,248,0.08)' },
+                { key: 'from_price', label: 'FROM (lowest listing)', symbol, color: '#10B981', fill: 'rgba(16,185,129,0.08)' },
+                { key: 'trend_price', label: 'TREND (30d avg)', symbol, color: '#f59e0b', fill: 'rgba(245,158,11,0.08)' },
             ];
             const datasets = [];
             series.forEach(s => {
@@ -1262,6 +1264,7 @@ class ChartManager {
                 if (!values.some(p => p !== null)) return;
                 datasets.push({
                     label: s.label,
+                    currencySymbol: s.symbol,
                     data: values,
                     borderColor: s.color,
                     backgroundColor: s.fill,
@@ -1305,7 +1308,7 @@ class ChartManager {
                                 label: ctx => {
                                     const v = ctx.parsed.y;
                                     if (v === null || v === undefined) return ctx.dataset.label + ': No data';
-                                    return ctx.dataset.label + ': ' + symbol + v.toFixed(2);
+                                    return ctx.dataset.label + ': ' + ctx.dataset.currencySymbol + v.toFixed(2);
                                 }
                             }
                         }
