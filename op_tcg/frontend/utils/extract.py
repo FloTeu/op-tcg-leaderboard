@@ -11,7 +11,8 @@ from op_tcg.backend.etl.load import get_or_create_table, table_exists
 from op_tcg.backend.models.bq_classes import BQTableBaseModel
 from op_tcg.backend.models.cards import LatestCardPrice, CardPopularity, Card, CardReleaseSet, ExtendedCardData, \
     CardCurrency, CardPrice, OPTcgLanguage, CardMarketplaceUrl
-from op_tcg.backend.models.cardnexus import LatestCardNexusPrice, CardNexusPriceView, CardNexusSealedPriceView
+from op_tcg.backend.models.cardnexus import LatestCardNexusPrice, CardNexusPriceView, CardNexusSealedPriceView, \
+    CardNexusSealedProductMapping
 from op_tcg.backend.models.decklists import Decklist
 from op_tcg.backend.models.input import MetaFormat, MetaFormatRegion
 from op_tcg.backend.models.leader import Leader, TournamentWinner, LeaderElo, LeaderExtended
@@ -994,11 +995,13 @@ def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
 
     The CardNexus marketplace follows the currency (Cardmarket for EUR, TCGplayer for USD). market_price is the
     market value, falling back to the low price, averaged over finishes; None where the product is unmatched.
+    cardmarket_id/tcgplayer_id are the CardNexus-listed marketplace ids for direct product links (None if unmatched).
     """
     from op_tcg.backend.models.sealed import SealedProduct, SealedProductPrice
     product_tbl = get_bq_table_id(SealedProduct).replace(":", ".")
     price_tbl = get_bq_table_id(SealedProductPrice).replace(":", ".")
     cardnexus_tbl = get_bq_table_id(CardNexusSealedPriceView).replace(":", ".")
+    mapping_tbl = get_bq_table_id(CardNexusSealedProductMapping).replace(":", ".")
     cardnexus_marketplace = _CURRENCY_TO_CARDNEXUS_MARKETPLACE[str(currency)]
 
     query = f"""
@@ -1037,6 +1040,13 @@ def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
           AND COALESCE(market_value, low) IS NOT NULL
         GROUP BY sealed_product_id, language, date
         QUALIFY ROW_NUMBER() OVER (PARTITION BY sealed_product_id, language ORDER BY date DESC) = 1
+    ),
+    marketplace_ids AS (
+        SELECT sealed_product_id, language, cardmarket_id, tcgplayer_id
+        FROM `{mapping_tbl}`
+        WHERE matched
+        -- Same tie-break as sealed.card_nexus_sealed_price_view
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY sealed_product_id, language ORDER BY product_id) = 1
     )
     SELECT
         p.id,
@@ -1051,7 +1061,9 @@ def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
         lp.from_price,
         lp.trend_price,
         cn.market_price,
-        cn.market_price_date
+        cn.market_price_date,
+        ids.cardmarket_id,
+        ids.tcgplayer_id
     FROM `{product_tbl}` p
     LEFT JOIN latest_prices lp
         ON p.id = lp.product_id
@@ -1059,6 +1071,9 @@ def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
     LEFT JOIN cardnexus_latest cn
         ON p.id = cn.sealed_product_id
         AND p.language = cn.language
+    LEFT JOIN marketplace_ids ids
+        ON p.id = ids.sealed_product_id
+        AND p.language = ids.language
     ORDER BY p.product_type, COALESCE(p.release_date, DATE('2000-01-01')) DESC
     """
     return run_bq_query(query, ttl_hours=1.0)

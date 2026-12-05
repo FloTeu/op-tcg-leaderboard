@@ -5,7 +5,7 @@ from op_tcg.backend.models.cards import CardCurrency, ExtendedCardData
 from typing import List, Dict
 from op_tcg.backend.models.input import MetaFormat
 from op_tcg.backend.models.sealed import SealedProductType
-from op_tcg.frontend.utils.card_price import get_marketplace_link
+from op_tcg.frontend.utils.card_price import get_marketplace_link, get_sealed_marketplace_links
 
 _SEALED_TYPE_CONFIG = {
     SealedProductType.BOOSTER_BOX: {'label': 'Booster Box', 'color': '#f59e0b', 'bg': 'rgba(245,158,11,0.12)', 'border': 'rgba(245,158,11,0.35)'},
@@ -14,6 +14,7 @@ _SEALED_TYPE_CONFIG = {
     SealedProductType.PROMO: {'label': 'Sealed', 'color': '#475569', 'bg': 'rgba(71,85,105,0.12)', 'border': 'rgba(71,85,105,0.35)'},
 }
 _MARKET_PRICE_COLOR = "#38bdf8"
+_MARKETPLACE_LINK_COLORS = {"Cardmarket": "#10b981", "TCGplayer": "#38bdf8"}
 
 
 def _fmt_price(symbol: str, price: float | None) -> str:
@@ -116,7 +117,6 @@ def create_sealed_product_modal(item: dict, currency: CardCurrency, is_in_watchl
     market_price = item.get('market_price')
     market_price_date = item.get('market_price_date')
     image_url = item.get('gcs_image_url') or item.get('image_url')
-    url = item.get('url', '#')
     language = str(item.get('language', 'en')).upper()
     release_date = item.get('release_date')
     marketplace = item.get('marketplace', 'cardmarket')
@@ -257,16 +257,18 @@ def create_sealed_product_modal(item: dict, currency: CardCurrency, is_in_watchl
                     #     style=_row,
                     # ),
 
-                    # Marketplace link
+                    # Marketplace links
                     ft.Div(
-                        ft.A(
-                            f"View on {marketplace.capitalize()} →",
-                            href=url, target="_blank", rel="noopener",
-                            style="font-family:'Barlow',sans-serif; font-size:0.8rem; color:#38bdf8; text-decoration:none; transition:opacity 0.12s;",
-                            onmouseover="this.style.opacity='0.75'",
-                            onmouseout="this.style.opacity='1'",
-                        ),
-                        style="padding-top:12px;",
+                        *[
+                            ft.A(
+                                f"{marketplace_name} →",
+                                href=link_url, target="_blank", rel="noopener",
+                                cls="sealed-market-link flex-1 text-center px-3 py-2",
+                                style=f"color:{_MARKETPLACE_LINK_COLORS[marketplace_name]};",
+                            )
+                            for link_url, marketplace_name in get_sealed_marketplace_links(item)
+                        ],
+                        cls="flex gap-2 pt-4",
                     ),
 
                     cls="flex-1 min-w-0",
@@ -335,6 +337,14 @@ def create_sealed_product_modal(item: dict, currency: CardCurrency, is_in_watchl
         ),
         ft.Style("""
             @keyframes rotate { to { transform: rotate(360deg); } }
+
+            .sealed-market-link {
+                font-family: 'Bebas Neue', sans-serif; letter-spacing: 0.1em; font-size: 0.85rem;
+                background: transparent; border: 1px solid #1a2540; border-radius: 6px; text-decoration: none;
+                transition: border-color 0.12s, background 0.12s, transform 0.1s;
+            }
+            .sealed-market-link:hover { border-color: #2d3f5a; background: #080e1c; transform: translateY(-1px); }
+            .sealed-market-link:active { transform: scale(0.97); transition-duration: 0.06s; }
 
             @media (max-width: 768px) {
                 .sealed-modal-backdrop { align-items: flex-start !important; padding: 1rem 0; }

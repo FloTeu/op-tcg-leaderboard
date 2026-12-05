@@ -37,6 +37,9 @@ def test_sealed_product_prices_join_latest_cardnexus_market_price(monkeypatch, c
     # Matched on both product id and language, so EN and JP prints don't mix
     assert "p.id = cn.sealed_product_id" in query
     assert "p.language = cn.language" in query
+    # Marketplace ids for direct product links
+    assert "`proj.sealed.card_nexus_sealed_product_mapping`" in query
+    assert "ids.cardmarket_id" in query and "ids.tcgplayer_id" in query
 
 
 def _chart_config(chart: object) -> dict:
@@ -73,6 +76,7 @@ _ITEM = {
     "id": "op01-romance-dawn-booster-box", "name": "Romance Dawn Booster Box", "product_type": "Booster Box",
     "language": "en", "marketplace": "cardmarket", "url": "https://example.com",
     "from_price": 90.0, "trend_price": 92.5, "market_price": 98.25, "market_price_date": "2026-11-27",
+    "cardmarket_id": "714443", "tcgplayer_id": "477176",
 }
 
 
@@ -98,3 +102,11 @@ def test_sealed_modal_shows_market_value_with_date():
 
 def test_sealed_tile_does_not_mention_data_source():
     assert "CardNexus" not in to_xml(sealed_product_tile(_ITEM, "€"))
+
+
+def test_sealed_modal_links_to_cardmarket_and_tcgplayer():
+    html = to_xml(create_sealed_product_modal(_ITEM, CardCurrency.EURO))
+    assert 'href="https://example.com"' in html  # own crawled Cardmarket url
+    assert "Cardmarket →" in html
+    assert "TCGplayer →" in html
+    assert "tcgplayer.com%2Fproduct%2F477176" in html

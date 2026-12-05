@@ -1,7 +1,7 @@
 from urllib.parse import parse_qs, urlparse
 
 from op_tcg.backend.models.cards import CardCurrency, ExtendedCardData
-from op_tcg.frontend.utils.card_price import TCGPLAYER_AFFILIATE_LINK, get_marketplace_link
+from op_tcg.frontend.utils.card_price import TCGPLAYER_AFFILIATE_LINK, get_marketplace_link, get_sealed_marketplace_links
 
 
 def _card(**overrides) -> ExtendedCardData:
@@ -44,3 +44,25 @@ def test_tcgplayer_falls_back_to_crawled_partner_url_with_our_affiliate():
 def test_tcgplayer_falls_back_to_search():
     url, _ = get_marketplace_link(_card(), CardCurrency.US_DOLLAR)
     assert url.startswith(f"{TCGPLAYER_AFFILIATE_LINK}?u=https://www.tcgplayer.com/search/")
+
+
+_SEALED = {"id": "op03-pillars-of-strength-booster-box", "name": "Pillars of Strength Booster Box",
+           "marketplace": "cardmarket", "url": "https://www.cardmarket.com/en/OnePiece/Products/Booster-Boxes/x"}
+
+
+def test_sealed_links_prefer_own_crawled_url_then_matched_ids():
+    links = dict((name, url) for url, name in get_sealed_marketplace_links({**_SEALED, "cardmarket_id": "714443", "tcgplayer_id": "477176"}))
+    assert links["Cardmarket"] == _SEALED["url"]
+    assert _affiliate_target(links["TCGplayer"]) == "https://www.tcgplayer.com/product/477176"
+
+
+def test_sealed_links_use_cardmarket_id_without_crawled_cardmarket_url():
+    links = dict((name, url) for url, name in get_sealed_marketplace_links({**_SEALED, "url": None, "cardmarket_id": "714443"}))
+    assert links["Cardmarket"] == "https://www.cardmarket.com/en/OnePiece/Products?idProduct=714443"
+
+
+def test_sealed_links_fall_back_to_search_by_name():
+    links = dict((name, url) for url, name in get_sealed_marketplace_links({**_SEALED, "url": None}))
+    assert "Products/Search?searchString=Pillars+of+Strength+Booster+Box" in links["Cardmarket"]
+    assert links["TCGplayer"].startswith(f"{TCGPLAYER_AFFILIATE_LINK}?u=https://www.tcgplayer.com/search/")
+    assert "Pillars+of+Strength+Booster+Box" in links["TCGplayer"]
