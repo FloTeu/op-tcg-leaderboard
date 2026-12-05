@@ -95,6 +95,7 @@ app, rt = fast_app(
         ft.Link(rel="icon", type="image/png", href="/public/favicon32x23.png"),
         # Impact site verification
         ft.Meta(name="impact-site-verification", content="42884b40-0e25-4302-9ead-e1bd322b1ed8"),
+        ft.Meta(name="impact-site-verification", value="0370b8e5-8f21-4d92-abec-24bb08c33214"),
         # Basic SEO defaults (can be overridden per-route)
         ft.Meta(name="viewport", content="width=device-width, initial-scale=1"),
         ft.Meta(name="theme-color", content="#111827"),
