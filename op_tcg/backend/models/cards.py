@@ -262,7 +262,16 @@ class CardMarketplaceUrl(BQTableBaseModel):
     source: DataSource = Field(default=DataSource.LIMITLESS ,description="Source of url")
 
 
-class ExtendedCardData(LatestCardPrice, CardReleaseSet):
+class CardNexusLatestPriceFields(BaseModel):
+    """Latest CardNexus marketplace prices and external ids of a card print (see view cards.latest_card_nexus_price)."""
+    cardnexus_cardmarket_eur: float | None = Field(default=None, description="Latest CardNexus-reported Cardmarket price in euro (market value, falling back to low)")
+    cardnexus_tcgplayer_usd: float | None = Field(default=None, description="Latest CardNexus-reported TCGplayer price in us dollar (market value, falling back to low)")
+    cardnexus_price_date: date | None = Field(default=None, description="Date of the latest CardNexus price")
+    cardnexus_tcgplayer_id: str | None = Field(default=None, description="CardNexus-listed TCGplayer product id, for direct product links")
+    cardnexus_cardmarket_id: str | None = Field(default=None, description="CardNexus-listed Cardmarket product id, for direct product links")
+
+
+class ExtendedCardData(LatestCardPrice, CardReleaseSet, CardNexusLatestPriceFields):
     # release set fields are re-declared as optional here because the release set is joined in
     # via LEFT JOIN in get_card_data() and may not exist (e.g. orphaned release_set_id)
     release_set_name: str | None = Field(description="Name of the release set")

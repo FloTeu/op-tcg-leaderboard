@@ -166,15 +166,34 @@ class SealedProductPipeline:
     """
     Writes sealed product data to BigQuery.
     Products are upserted (metadata may change); prices are always appended.
+    Products renamed on Cardmarket (new slug, same Cardmarket id) are merged into
+    the new id first, so no stale duplicate is left behind.
     """
 
-    def __init__(self, bq_client, product_table, price_table):
+    def __init__(self, bq_client, product_table, price_table, firestore_db=None):
         self.bq_client = bq_client
         self.product_table = product_table
         self.price_table = price_table
+        self.firestore_db = firestore_db
+
+    def _resolve_renames(self, products: list) -> None:
+        from op_tcg.backend.crawling.sealed_renames import (
+            find_sealed_renames, load_existing_sealed_rows, apply_sealed_renames,
+        )
+        try:
+            existing_rows = load_existing_sealed_rows(self.bq_client, self.product_table)
+        except Exception as exc:
+            logging.warning("Could not load existing sealed products for rename detection: %s", exc)
+            return
+        renames = find_sealed_renames(products, existing_rows)
+        if renames:
+            logging.info("Detected %d renamed sealed product(s): %s",
+                         len(renames), ", ".join(f"{r.old_id} → {r.new_id}" for r in renames))
+            apply_sealed_renames(renames, self.bq_client, self.product_table, self.price_table, self.firestore_db)
 
     def process(self, item: SealedProductItem) -> None:
         if item.products:
+            self._resolve_renames(item.products)
             bq_upsert_rows(item.products, table=self.product_table, client=self.bq_client)
 
         prices_with_value = [p for p in item.prices if p is not None and p.price > 0]

@@ -11,6 +11,8 @@ from op_tcg.backend.etl.load import get_or_create_table, table_exists
 from op_tcg.backend.models.bq_classes import BQTableBaseModel
 from op_tcg.backend.models.cards import LatestCardPrice, CardPopularity, Card, CardReleaseSet, ExtendedCardData, \
     CardCurrency, CardPrice, OPTcgLanguage, CardMarketplaceUrl
+from op_tcg.backend.models.cardnexus import LatestCardNexusPrice, CardNexusPriceView, CardNexusSealedPriceView, \
+    CardNexusSealedProductMapping
 from op_tcg.backend.models.decklists import Decklist
 from op_tcg.backend.models.input import MetaFormat, MetaFormatRegion
 from op_tcg.backend.models.leader import Leader, TournamentWinner, LeaderElo, LeaderExtended
@@ -18,8 +20,8 @@ from op_tcg.backend.models.matches import Match, LeaderWinRate
 from op_tcg.backend.models.tournaments import TournamentStanding, Tournament, TournamentStandingExtended, \
     TournamentDecklist, TournamentExtended
 from op_tcg.backend.utils.utils import timeit
-from op_tcg.frontend.utils.card_price import get_decklist_price
-from op_tcg.frontend.utils.utils import run_bq_query
+from op_tcg.frontend.utils.card_price import get_decklist_price, get_sealed_current_price
+from op_tcg.frontend.utils.utils import run_bq_query, bq_string_literal
 
 
 
@@ -141,12 +143,17 @@ def get_card_data(default_language: OPTcgLanguage = OPTcgLanguage.EN) -> list[La
               FROM `{get_bq_table_id(CardMarketplaceUrl)}`
               GROUP BY card_id, language, aa_version
             )
-            SELECT rc.* except(rn), mu.marketplace_url_cardmarket, mu.marketplace_url_tcg_player 
+            SELECT rc.* except(rn), mu.marketplace_url_cardmarket, mu.marketplace_url_tcg_player,
+                   cn.* except(card_id, language, aa_version)
             FROM ranked_cards rc
             LEFT JOIN marketplace_urls mu
-                ON rc.id = mu.card_id 
-                AND rc.language = mu.language 
+                ON rc.id = mu.card_id
+                AND rc.language = mu.language
                 AND rc.aa_version = mu.aa_version
+            LEFT JOIN `{get_bq_table_id(LatestCardNexusPrice)}` cn
+                ON rc.id = cn.card_id
+                AND rc.language = cn.language
+                AND rc.aa_version = cn.aa_version
             WHERE rc.rn = 1
     """, ttl_hours=None)
     return [ExtendedCardData(**d) for d in latest_card_rows]
@@ -224,7 +231,7 @@ def get_tournament_match_data(tournament_id: str, leader_id: str | None = None) 
     """
     base_query = f"""
     SELECT * FROM `{get_bq_table_id(Match)}` 
-    WHERE tournament_id = '{tournament_id}'
+    WHERE tournament_id = {bq_string_literal(tournament_id)}
     ORDER BY tournament_round ASC, tournament_phase ASC, match_timestamp ASC
     """
     
@@ -272,12 +279,11 @@ def get_price_change_data(start_date: int, end_date: int, currency: CardCurrency
 
     rarity_filter = ""
     if rarity:
-        rarity_filter = f"AND l.rarity = '{rarity}'"
+        rarity_filter = f"AND l.rarity = {bq_string_literal(rarity)}"
 
     artist_filter = ""
     if artist:
-        safe_artists = [a.replace("'", "\\'") for a in artist]
-        artist_filter = "AND l.artist IN (" + ", ".join(f"'{a}'" for a in safe_artists) + ")"
+        artist_filter = "AND l.artist IN (" + ", ".join(bq_string_literal(a) for a in artist) + ")"
 
     query_filter = ""
     if query_text:
@@ -285,8 +291,8 @@ def get_price_change_data(start_date: int, end_date: int, currency: CardCurrency
         if tokens:
             clauses = []
             for token in tokens:
-                safe = token.replace("'", "\\'")
-                clauses.append(f"(LOWER(name) LIKE LOWER('%{safe}%') OR LOWER(id) LIKE LOWER('%{safe}%'))")
+                pattern = bq_string_literal(f"%{token}%")
+                clauses.append(f"(LOWER(name) LIKE LOWER({pattern}) OR LOWER(id) LIKE LOWER({pattern}))")
             query_filter = "AND " + " AND ".join(clauses)
 
     # ORDER BY expression
@@ -379,14 +385,13 @@ def get_top_current_prices(
 
     query_filter = ""
     if query_text:
-        safe_query = query_text.replace("'", "\\'")
-        query_filter = f"AND LOWER(name) LIKE LOWER('%{safe_query}%')"
+        query_filter = f"AND LOWER(name) LIKE LOWER({bq_string_literal(f'%{query_text}%')})"
 
     query = f"""
     SELECT id AS card_id, language, aa_version, name, image_url, {currency_col} AS latest_price,
            NULL AS window_price, NULL AS pct_change, NULL AS abs_change
     FROM `{latest_tbl}`
-    WHERE language = '{language}' {aa_filter} AND {currency_col} IS NOT NULL
+    WHERE language = {bq_string_literal(language)} {aa_filter} AND {currency_col} IS NOT NULL
       AND {currency_col} >= {min_latest_price}
       {upper_bound}
       {query_filter}
@@ -427,7 +432,7 @@ def get_card_price_development_data(card_id: str, days: int = 90, include_alt_ar
     history_tbl = get_bq_table_id(CardPrice).replace(":", ".")
 
     if aa_version is not None:
-        aa_filter = f"AND aa_version = {aa_version}"
+        aa_filter = f"AND aa_version = {int(aa_version)}"
     else:
         aa_filter = "" if include_alt_art else "AND aa_version = 0"
 
@@ -442,8 +447,8 @@ def get_card_price_development_data(card_id: str, days: int = 90, include_alt_ar
         create_timestamp,
         DATE(create_timestamp) as price_date
       FROM `{history_tbl}`
-      WHERE card_id = '{card_id}'
-        AND create_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {days} DAY)
+      WHERE card_id = {bq_string_literal(card_id)}
+        AND create_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {int(days)} DAY)
         AND language = 'en'
         {aa_filter}
         AND currency IN ('eur', 'usd')
@@ -499,6 +504,48 @@ def get_card_price_development_data(card_id: str, days: int = 90, include_alt_ar
     return result
 
 
+_CARDNEXUS_MARKETPLACE_TO_CURRENCY = {"cardmarket": "eur", "tcgplayer": "usd"}
+_CURRENCY_TO_CARDNEXUS_MARKETPLACE = {v: k for k, v in _CARDNEXUS_MARKETPLACE_TO_CURRENCY.items()}
+
+
+def get_cardnexus_price_development_data(card_id: str, days: int = 90, include_alt_art: bool = False, aa_version: int | None = None) -> dict[str, list[dict]]:
+    """CardNexus counterpart of get_card_price_development_data, in the same output shape.
+
+    Cardmarket prices are returned under 'eur', TCGplayer prices under 'usd'. The price is the
+    market value, falling back to the low price where CardNexus reports no market value.
+    """
+    result = {'eur': [], 'usd': []}
+    if aa_version is not None:
+        aa_filter = f"AND aa_version = {int(aa_version)}"
+    else:
+        aa_filter = "" if include_alt_art else "AND aa_version = 0"
+
+    # Averages across alt art versions only when include_alt_art is set; with a single version this is a pass-through
+    query = f"""
+    SELECT marketplace, date AS price_date, AVG(COALESCE(market_value, low)) AS price
+    FROM `{get_bq_table_id(CardNexusPriceView)}`
+    WHERE card_id = {bq_string_literal(card_id)}
+      AND date >= DATE_SUB(CURRENT_DATE(), INTERVAL {int(days)} DAY)
+      AND language = 'en'
+      {aa_filter}
+      AND COALESCE(market_value, low) IS NOT NULL
+    GROUP BY marketplace, price_date
+    ORDER BY marketplace, price_date ASC
+    """
+    # CardNexus prices are only updated twice a week
+    rows = run_bq_query(query, ttl_hours=24.0)
+
+    for row in rows:
+        currency = _CARDNEXUS_MARKETPLACE_TO_CURRENCY.get(row['marketplace'])
+        if currency is None:
+            continue
+        result[currency].append({
+            'date': row['price_date'].isoformat() if hasattr(row['price_date'], 'isoformat') else str(row['price_date']),
+            'price': float(row['price']),
+        })
+    return result
+
+
 def get_watchlist_price_changes(
     card_versions: list[tuple[str, int]], days: int = 30
 ) -> dict[tuple, dict]:
@@ -515,7 +562,7 @@ def get_watchlist_price_changes(
 
     history_tbl = get_bq_table_id(CardPrice).replace(":", ".")
     pair_filters = " OR ".join(
-        f"(card_id = '{cid}' AND aa_version = {aav})"
+        f"(card_id = {bq_string_literal(cid)} AND aa_version = {int(aav)})"
         for cid, aav in card_versions
     )
 
@@ -599,13 +646,13 @@ def get_watchlist_aggregate_price_data(card_versions: list[tuple[str, int, int]]
     history_tbl = get_bq_table_id(CardPrice).replace(":", ".")
 
     pair_filters = " OR ".join(
-        f"(card_id = '{card_id}' AND aa_version = {aa_version})"
+        f"(card_id = {bq_string_literal(card_id)} AND aa_version = {int(aa_version)})"
         for card_id, aa_version, *_ in card_versions
     )
 
     # Inline quantities as a VALUES CTE so we can weight the SUM
     qty_rows = " UNION ALL ".join(
-        f"SELECT '{card_id}' AS card_id, {aa_version} AS aa_version, {max(1, int(qty))} AS quantity"
+        f"SELECT {bq_string_literal(card_id)} AS card_id, {int(aa_version)} AS aa_version, {max(1, int(qty))} AS quantity"
         for card_id, aa_version, *rest in card_versions
         for qty in [rest[0] if rest else 1]
     )
@@ -741,11 +788,12 @@ def get_watchlist_aggregate_price_data(card_versions: list[tuple[str, int, int]]
 
 def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str, str, int]], days: int = 90) -> dict[str, list[dict]]:
     """
-    Returns daily aggregated FROM price totals across all watched sealed products,
+    Returns daily aggregated price totals across all watched sealed products,
     weighted by quantity, for both EUR and USD.
 
-    Each product is forward-filled with its last known price, so a day with an
-    incomplete crawl does not drop products out of the total.
+    Each product is valued at its market price (CardNexus: Cardmarket for EUR, TCGplayer for USD) where one is
+    known, otherwise at its FROM price, consistent with get_sealed_watchlist_totals. Both series are forward-filled
+    with their last known price, so a day with an incomplete crawl does not drop products out of the total.
 
     Args:
         product_qty_pairs: list of (product_id, marketplace, quantity) tuples
@@ -759,8 +807,9 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
         return {'eur': [], 'usd': []}
 
     price_tbl = get_bq_table_id(SealedProductPrice).replace(":", ".")
+    cardnexus_tbl = get_bq_table_id(CardNexusSealedPriceView).replace(":", ".")
 
-    product_ids = ", ".join(f"'{pid}'" for pid, _, _ in product_qty_pairs)
+    product_ids = ", ".join(bq_string_literal(pid) for pid, _, _ in product_qty_pairs)
     # Look back beyond the window so a product whose last price predates it still
     # contributes a carried-forward value
     lookback_days = days + 365
@@ -769,10 +818,10 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
     WITH quantities AS (
         SELECT product_id, marketplace, quantity
         FROM UNNEST([
-            STRUCT{f", STRUCT".join(f"('{pid}' AS product_id, '{mkt}' AS marketplace, {qty} AS quantity)" for pid, mkt, qty in product_qty_pairs)}
+            STRUCT{f", STRUCT".join(f"({bq_string_literal(pid)} AS product_id, {bq_string_literal(mkt)} AS marketplace, {int(qty)} AS quantity)" for pid, mkt, qty in product_qty_pairs)}
         ])
     ),
-    all_prices AS (
+    from_prices AS (
         -- Newest crawl per product/marketplace/currency/day; the 1:1 shape is
         -- required by the grid join below
         SELECT product_id, marketplace, currency, price_date, price AS avg_price
@@ -794,16 +843,38 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
         )
         WHERE rn = 1
     ),
-    -- Last known price per product/marketplace/currency from before the window,
+    market_prices AS (
+        -- Market value (low price as fallback) per product/currency/day, finishes and languages averaged
+        SELECT
+            sealed_product_id AS product_id,
+            IF(marketplace = 'cardmarket', 'eur', 'usd') AS currency,
+            date AS price_date,
+            AVG(COALESCE(market_value, low)) AS avg_price
+        FROM `{cardnexus_tbl}`
+        WHERE sealed_product_id IN ({product_ids})
+          AND marketplace IN ('cardmarket', 'tcgplayer')
+          AND COALESCE(market_value, low) IS NOT NULL
+          AND date >= DATE_SUB(CURRENT_DATE(), INTERVAL {lookback_days} DAY)
+        GROUP BY product_id, currency, price_date
+    ),
+    all_prices AS (
+        SELECT product_id, marketplace, currency, price_date, avg_price, 'from' AS source FROM from_prices
+        UNION ALL
+        -- Market prices are not per marketplace; attach them to every watched marketplace of the product
+        SELECT mp.product_id, q.marketplace, mp.currency, mp.price_date, mp.avg_price, 'market' AS source
+        FROM market_prices mp
+        JOIN (SELECT DISTINCT product_id, marketplace FROM quantities) q ON q.product_id = mp.product_id
+    ),
+    -- Last known price per product/marketplace/currency/source from before the window,
     -- anchored one day before the window start
     anchor_prices AS (
-        SELECT product_id, marketplace, currency, anchor_date AS price_date, avg_price
+        SELECT product_id, marketplace, currency, source, anchor_date AS price_date, avg_price
         FROM (
             SELECT
-                product_id, marketplace, currency, avg_price,
+                product_id, marketplace, currency, source, avg_price,
                 DATE_SUB(DATE_SUB(CURRENT_DATE(), INTERVAL {days} DAY), INTERVAL 1 DAY) AS anchor_date,
                 ROW_NUMBER() OVER (
-                    PARTITION BY product_id, marketplace, currency ORDER BY price_date DESC
+                    PARTITION BY product_id, marketplace, currency, source ORDER BY price_date DESC
                 ) AS rn
             FROM all_prices
             WHERE price_date < DATE_SUB(CURRENT_DATE(), INTERVAL {days} DAY)
@@ -811,28 +882,32 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
         WHERE rn = 1
     ),
     known_prices AS (
-        SELECT product_id, marketplace, currency, price_date, avg_price
+        SELECT product_id, marketplace, currency, source, price_date, avg_price
         FROM all_prices
         WHERE price_date >= DATE_SUB(CURRENT_DATE(), INTERVAL {days} DAY)
         UNION ALL
-        SELECT product_id, marketplace, currency, price_date, avg_price FROM anchor_prices
+        SELECT product_id, marketplace, currency, source, price_date, avg_price FROM anchor_prices
     ),
     date_spine AS (
         SELECT DISTINCT price_date FROM known_prices
     ),
     grid AS (
-        SELECT s.price_date, q.product_id, q.marketplace, q.quantity, cur AS currency
+        SELECT s.price_date, q.product_id, q.marketplace, q.quantity, cur AS currency, src AS source
         FROM date_spine s
         CROSS JOIN quantities q
         CROSS JOIN UNNEST(['eur', 'usd']) AS cur
+        CROSS JOIN UNNEST(['from', 'market']) AS src
     ),
     filled AS (
         SELECT
             g.price_date,
+            g.product_id,
+            g.marketplace,
             g.currency,
+            g.source,
             g.quantity,
             LAST_VALUE(kp.avg_price IGNORE NULLS) OVER (
-                PARTITION BY g.product_id, g.marketplace, g.currency
+                PARTITION BY g.product_id, g.marketplace, g.currency, g.source
                 ORDER BY g.price_date
                 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
             ) AS price
@@ -841,10 +916,21 @@ def get_sealed_watchlist_aggregate_price_data(product_qty_pairs: list[tuple[str,
           ON kp.product_id = g.product_id
          AND kp.marketplace = g.marketplace
          AND kp.currency = g.currency
+         AND kp.source = g.source
          AND kp.price_date = g.price_date
+    ),
+    product_values AS (
+        -- Market price where known, otherwise the FROM price
+        SELECT
+            price_date,
+            currency,
+            ANY_VALUE(quantity) AS quantity,
+            COALESCE(MAX(IF(source = 'market', price, NULL)), MAX(IF(source = 'from', price, NULL))) AS price
+        FROM filled
+        GROUP BY price_date, currency, product_id, marketplace
     )
     SELECT currency, price_date, SUM(price * quantity) AS total_price
-    FROM filled
+    FROM product_values
     WHERE price IS NOT NULL
       AND price_date >= DATE_SUB(CURRENT_DATE(), INTERVAL {days} DAY)
     GROUP BY currency, price_date
@@ -883,7 +969,7 @@ def get_sealed_product_price_history(product_id: str, currency: CardCurrency, da
                     ORDER BY create_timestamp DESC
                 ) AS rn
             FROM `{price_tbl}`
-            WHERE product_id = '{product_id}'
+            WHERE product_id = {bq_string_literal(product_id)}
               AND currency = '{currency}'
               AND create_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {days} DAY)
         )
@@ -912,10 +998,67 @@ def get_sealed_product_price_history(product_id: str, currency: CardCurrency, da
     return result
 
 
+def get_cardnexus_sealed_price_history(product_id: str, days: int = 90) -> dict[str, list[dict]]:
+    """CardNexus price history of one of our sealed products for both marketplaces, ascending by date:
+    Cardmarket under 'eur', TCGplayer under 'usd', each as [{'date', 'price'}, ...].
+
+    The price is the market value, falling back to the low price where CardNexus reports no market value;
+    several finishes and languages are averaged per day.
+    """
+    query = f"""
+    SELECT marketplace, date AS price_date, AVG(COALESCE(market_value, low)) AS price
+    FROM `{get_bq_table_id(CardNexusSealedPriceView)}`
+    WHERE sealed_product_id = {bq_string_literal(product_id)}
+      AND marketplace IN ('cardmarket', 'tcgplayer')
+      AND date >= DATE_SUB(CURRENT_DATE(), INTERVAL {int(days)} DAY)
+      AND COALESCE(market_value, low) IS NOT NULL
+    GROUP BY marketplace, price_date
+    ORDER BY marketplace, price_date ASC
+    """
+    # CardNexus prices are only updated twice a week
+    rows = run_bq_query(query, ttl_hours=24.0)
+    result: dict[str, list[dict]] = {'eur': [], 'usd': []}
+    for row in rows:
+        currency = _CARDNEXUS_MARKETPLACE_TO_CURRENCY.get(row['marketplace'])
+        if currency:
+            date_val = row['price_date']
+            result[currency].append({
+                'date': date_val.isoformat() if hasattr(date_val, 'isoformat') else str(date_val),
+                'price': float(row['price']),
+            })
+    return result
+
+
+def get_sealed_watchlist_totals(entries: list[dict]) -> tuple[float, float]:
+    """(EUR, USD) value of sealed watchlist entries, weighted by quantity. Uses the market price where available,
+    otherwise the FROM price; products without any price count as 0."""
+    if not entries:
+        return 0.0, 0.0
+    totals = []
+    for currency in (CardCurrency.EURO, CardCurrency.US_DOLLAR):
+        prices = {(p['id'], p.get('marketplace', 'cardmarket')): get_sealed_current_price(p) or 0.0
+                  for p in get_sealed_product_prices(currency) if p.get('id')}
+        totals.append(sum(
+            prices.get((e.get('product_id', ''), e.get('marketplace', 'cardmarket')), 0.0) * max(1, int(e.get('quantity', 1)))
+            for e in entries
+        ))
+    return totals[0], totals[1]
+
+
 def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
+    """Latest FROM/TREND price per sealed product, plus the latest CardNexus market value as market_price.
+
+    The CardNexus marketplace follows the currency (Cardmarket for EUR, TCGplayer for USD). market_price is the
+    market value, falling back to the low price, averaged over finishes; None where the product is unmatched.
+    cardmarket_id/tcgplayer_id are the CardNexus-listed marketplace ids for direct product links and
+    cardnexus_product_id the matched CardNexus product (all None if unmatched).
+    """
     from op_tcg.backend.models.sealed import SealedProduct, SealedProductPrice
     product_tbl = get_bq_table_id(SealedProduct).replace(":", ".")
     price_tbl = get_bq_table_id(SealedProductPrice).replace(":", ".")
+    cardnexus_tbl = get_bq_table_id(CardNexusSealedPriceView).replace(":", ".")
+    mapping_tbl = get_bq_table_id(CardNexusSealedProductMapping).replace(":", ".")
+    cardnexus_marketplace = _CURRENCY_TO_CARDNEXUS_MARKETPLACE[str(currency)]
 
     query = f"""
     WITH ranked AS (
@@ -940,6 +1083,26 @@ def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
         FROM ranked
         WHERE rn = 1
         GROUP BY product_id, marketplace
+    ),
+    cardnexus_latest AS (
+        SELECT
+            sealed_product_id,
+            language,
+            date AS market_price_date,
+            AVG(COALESCE(market_value, low)) AS market_price
+        FROM `{cardnexus_tbl}`
+        WHERE sealed_product_id IS NOT NULL
+          AND marketplace = '{cardnexus_marketplace}'
+          AND COALESCE(market_value, low) IS NOT NULL
+        GROUP BY sealed_product_id, language, date
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY sealed_product_id, language ORDER BY date DESC) = 1
+    ),
+    marketplace_ids AS (
+        SELECT sealed_product_id, language, product_id AS cardnexus_product_id, cardmarket_id, tcgplayer_id
+        FROM `{mapping_tbl}`
+        WHERE matched
+        -- Same tie-break as sealed.card_nexus_sealed_price_view
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY sealed_product_id, language ORDER BY product_id) = 1
     )
     SELECT
         p.id,
@@ -952,11 +1115,22 @@ def get_sealed_product_prices(currency: CardCurrency) -> list[dict]:
         p.release_date,
         p.marketplace,
         lp.from_price,
-        lp.trend_price
+        lp.trend_price,
+        cn.market_price,
+        cn.market_price_date,
+        ids.cardmarket_id,
+        ids.tcgplayer_id,
+        ids.cardnexus_product_id
     FROM `{product_tbl}` p
     LEFT JOIN latest_prices lp
         ON p.id = lp.product_id
         AND p.marketplace = lp.marketplace
+    LEFT JOIN cardnexus_latest cn
+        ON p.id = cn.sealed_product_id
+        AND p.language = cn.language
+    LEFT JOIN marketplace_ids ids
+        ON p.id = ids.sealed_product_id
+        AND p.language = ids.language
     ORDER BY p.product_type, COALESCE(p.release_date, DATE('2000-01-01')) DESC
     """
     return run_bq_query(query, ttl_hours=1.0)

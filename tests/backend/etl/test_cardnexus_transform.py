@@ -255,6 +255,55 @@ def test_resolve_product_mapping_by_tcgplayer_id_distinguishes_base_from_paralle
     assert en_parallel.aa_version == 1
 
 
+def test_resolve_product_mapping_by_tcgplayer_id_sets_finish_of_matched_id():
+    lookup = {"685325": [("OP01-025", OPTcgLanguage.EN, 0)]}
+    mappings = resolve_product_mapping_by_tcgplayer_id(_ZORO_BASE, lookup)
+    en = next(m for m in mappings if m.language == OPTcgLanguage.EN)
+    assert en.finish == "Standard"
+
+
+def test_resolve_product_mapping_by_tcgplayer_id_per_finish_matches_different_prints():
+    # Standard and Foil listed as separate TCGplayer products, each matching its own print of ours
+    # in the same language — both must survive as separate (product_id, language, finish) rows.
+    lookup = {"1": [("OP01-025", OPTcgLanguage.EN, 0)], "2": [("OP01-025", OPTcgLanguage.EN, 1)]}
+    product = {"id": 5, "languages": ["en"], "externalIds": {
+        "tcgplayer": [{"finish": "Standard", "id": 1}, {"finish": "Foil", "id": 2}],
+        "cardmarket": [{"finish": "Standard", "id": 11}, {"finish": "Foil", "id": 22}],
+    }}
+    mappings = resolve_product_mapping_by_tcgplayer_id(product, lookup)
+    by_finish = {m.finish: m for m in mappings}
+    assert set(by_finish) == {"Standard", "Foil"}
+    assert (by_finish["Standard"].aa_version, by_finish["Standard"].cardmarket_id) == (0, "11")
+    assert (by_finish["Foil"].aa_version, by_finish["Foil"].cardmarket_id) == (1, "22")
+
+
+def test_resolve_product_mapping_by_tcgplayer_id_primary_keys_are_unique():
+    # Two of our cards sharing one TCGplayer id in the same language would collide on the PK
+    # (and break the MERGE upsert) — only the first is kept.
+    lookup = {"1": [("OP01-025", OPTcgLanguage.EN, 0), ("OP01-025", OPTcgLanguage.EN, 1)]}
+    product = {"id": 5, "languages": ["en"], "externalIds": {"tcgplayer": [{"finish": "Standard", "id": 1}]}}
+    mappings = resolve_product_mapping_by_tcgplayer_id(product, lookup)
+    assert len(mappings) == 1
+    assert mappings[0].aa_version == 0
+
+
+def test_resolve_product_mapping_by_tcgplayer_id_unmatched_uses_first_listed_finish():
+    product = {"id": 1, "languages": ["en"], "externalIds": {
+        "tcgplayer": [{"finish": "Foil", "id": 999999}],
+        "cardmarket": [{"finish": "Standard", "id": 11}, {"finish": "Foil", "id": 22}],
+    }}
+    mappings = resolve_product_mapping_by_tcgplayer_id(product, {})
+    assert (mappings[0].finish, mappings[0].cardmarket_id) == ("Foil", "22")
+
+
+def test_resolve_product_mapping_by_tcgplayer_id_missing_finish_defaults_to_standard():
+    lookup = {"685325": [("OP01-025", OPTcgLanguage.EN, 0)]}
+    product = {"id": 1, "languages": ["en"], "externalIds": {"tcgplayer": [{"id": 685325}]}}
+    assert resolve_product_mapping_by_tcgplayer_id(product, lookup)[0].finish == "Standard"
+    no_ids = resolve_product_mapping_by_tcgplayer_id({"id": 1, "languages": ["en"], "externalIds": {}}, {})
+    assert no_ids[0].finish == "Standard"
+
+
 def test_resolve_product_mapping_by_tcgplayer_id_partial_match_mixes_matched_and_unmatched():
     # EN resolves via the lookup; JP is recognized by CardNexus but absent from our data.
     lookup = {"685325": [("OP01-025", OPTcgLanguage.EN, 0)]}

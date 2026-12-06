@@ -43,6 +43,16 @@ _pending_queries: set[str] = set()
 _pending_queries_condition = threading.Condition()
 
 
+def bq_string_literal(value: str) -> str:
+    """Quotes a value as a BigQuery string literal, including the surrounding quotes.
+
+    Backslashes are escaped first, then quotes and line breaks, so the value can never end the
+    literal early. Use it for every free-text value (ids, names, search terms) interpolated into SQL.
+    """
+    escaped = str(value).replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "\\r")
+    return f"'{escaped}'"
+
+
 def run_bq_query(query: str, ttl_hours: float | None = None, location: str = "europe-west1") -> list[dict[str, Any]]:
     """
     Runs a bigquery query with configurable TTL caching

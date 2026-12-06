@@ -15,12 +15,13 @@ from op_tcg.backend.db import (
 from op_tcg.frontend.utils.extract import (
     get_watchlist_aggregate_price_data, get_card_id_card_data_lookup, get_card_lookup_by_id_and_aa,
     get_all_tournament_decklist_data, get_card_popularity_data,
-    get_sealed_watchlist_aggregate_price_data, get_sealed_product_prices,
+    get_sealed_watchlist_aggregate_price_data, get_sealed_product_prices, get_sealed_watchlist_totals,
 )
 from op_tcg.frontend.api.models import CardPopularityParams
 from op_tcg.frontend.utils.api import get_query_params_as_dict
 from op_tcg.backend.models.cards import OPTcgCardCatagory, CardCurrency
 from op_tcg.frontend.utils.charts import create_price_development_chart
+from op_tcg.frontend.utils.card_price import get_sealed_current_price
 from op_tcg.frontend.components.loading import create_loading_spinner
 from op_tcg.frontend.utils.decklist import DecklistViewMode, decklist_to_export_str, ensure_leader_id
 from op_tcg.frontend.components.decklist_modal import display_decklist_modal
@@ -197,12 +198,11 @@ def _resolve_latest_eur(card_id: str, card_version: int) -> float | None:
 
 
 def _resolve_latest_sealed_price(product_id: str) -> float | None:
-    """Look up the latest EUR from_price for a sealed product."""
-    from op_tcg.backend.models.cards import CardCurrency
+    """Look up the current EUR value of a sealed product (market price, else FROM price)."""
     products = get_sealed_product_prices(CardCurrency.EURO)
     for p in products:
         if p.get('id') == product_id:
-            return p.get('from_price')
+            return get_sealed_current_price(p)
     return None
 
 
@@ -516,16 +516,16 @@ def setup_watchlist_routes(rt):
             product = all_products.get(product_id, {})
             name = product.get('name', product_id)
             image_url = product.get('gcs_image_url') or product.get('image_url')
-            from_price = product.get('from_price')
-            trend_price = product.get('trend_price')
+            current_price = get_sealed_current_price(product)
+            price_label, price_color = ("MARKET", "#38bdf8") if product.get('market_price') is not None else ("FROM", "#10b981")
             product_type_str = product.get('product_type', 'sealed')
             try:
                 pt = SealedProductType(product_type_str)
             except ValueError:
                 pt = SealedProductType.PROMO
             cfg = _SEALED_TYPE_CONFIG.get(pt, _SEALED_TYPE_CONFIG[SealedProductType.PROMO])
-            from_str = f"{symbol}{from_price:.2f}" if from_price is not None else "—"
-            from_total = f"{symbol}{from_price * quantity:.2f}" if from_price is not None else "—"
+            price_str = f"{symbol}{current_price:.2f}" if current_price is not None else "—"
+            price_total = f"{symbol}{current_price * quantity:.2f}" if current_price is not None else "—"
             lang = str(product.get('language', '')).upper()[:2]
             url = product.get('url', '#')
             tags = entry.get('tags', [DEFAULT_WATCHLIST_TAG]) or [DEFAULT_WATCHLIST_TAG]
@@ -545,11 +545,11 @@ def setup_watchlist_routes(rt):
                         ),
                         ft.P(name, title=name, style="font-family:'Barlow',sans-serif;font-size:.8rem;font-weight:600;color:#f1f5f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:2px 0 4px;"),
                         ft.Div(
-                            ft.Span(f"FROM {from_str}", style="font-family:'Share Tech Mono',monospace;font-size:.75rem;color:#10b981;"),
-                            ft.Span(f"× {quantity} = {from_total}", style="font-family:'Share Tech Mono',monospace;font-size:.7rem;color:#475569;margin-left:6px;"),
+                            ft.Span(f"{price_label} {price_str}", style=f"font-family:'Share Tech Mono',monospace;font-size:.75rem;color:{price_color};"),
+                            ft.Span(f"× {quantity} = {price_total}", style="font-family:'Share Tech Mono',monospace;font-size:.7rem;color:#475569;margin-left:6px;"),
                             cls="flex items-center flex-wrap gap-1"
                         ),
-                        _sealed_pp_display(product_id, marketplace, purchase_price, from_price),
+                        _sealed_pp_display(product_id, marketplace, purchase_price, current_price),
                         _sealed_tag_chips_component(product_id, marketplace, tags),
                         cls="flex-1 min-w-0"
                     ),
@@ -906,17 +906,9 @@ def setup_watchlist_routes(rt):
             sealed_wl = get_sealed_watchlist(user_id)
             if tag_filter:
                 sealed_wl = [e for e in sealed_wl if tag_filter in e.get('tags', [DEFAULT_WATCHLIST_TAG])]
-            if sealed_wl:
-                s_eur = {(p['id'], p.get('marketplace', 'cardmarket')): p.get('from_price') or 0.0
-                         for p in get_sealed_product_prices(CardCurrency.EURO) if p.get('id')}
-                s_usd = {(p['id'], p.get('marketplace', 'cardmarket')): p.get('from_price') or 0.0
-                         for p in get_sealed_product_prices(CardCurrency.US_DOLLAR) if p.get('id')}
-                for entry in sealed_wl:
-                    pid = entry.get('product_id', '')
-                    mkt = entry.get('marketplace', 'cardmarket')
-                    qty = max(1, int(entry.get('quantity', 1)))
-                    total_eur += s_eur.get((pid, mkt), 0.0) * qty
-                    total_usd += s_usd.get((pid, mkt), 0.0) * qty
+            sealed_eur, sealed_usd = get_sealed_watchlist_totals(sealed_wl)
+            total_eur += sealed_eur
+            total_usd += sealed_usd
 
         return JSONResponse({"eur": total_eur, "usd": total_usd})
 
