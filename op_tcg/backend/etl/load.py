@@ -292,9 +292,10 @@ def bq_upsert_rows(rows: list[SQLTableBaseModel], client: bigquery.Client | None
                 # Special handling for image_url: keep GCS URLs, never downgrade to marketplace URL
                 if col == 'image_url':
                     update_expressions.append(f"target.`{col}` = IF(STARTS_WITH(target.`{col}`, 'https://storage.googleapis.com'), target.`{col}`, source.`{col}`)")
-                # Preserve gcs_image_url once set — the crawler writes it; never overwrite with NULL on plain upserts
+                # A fresh gcs_image_url (e.g. re-uploaded after the source image changed) wins;
+                # a NULL from a failed capture or a run without image upload keeps the existing one
                 elif col == 'gcs_image_url':
-                    update_expressions.append(f"target.`{col}` = COALESCE(target.`{col}`, source.`{col}`)")
+                    update_expressions.append(f"target.`{col}` = COALESCE(source.`{col}`, target.`{col}`)")
                 else:
                     update_expressions.append(f"target.`{col}` = source.`{col}`")
             update_clause = ', '.join(update_expressions)
