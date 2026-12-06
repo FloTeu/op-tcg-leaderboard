@@ -241,3 +241,44 @@ def test_parse_gallery_page_only_from_price():
     assert SealedPriceType.FROM in by_type
     assert SealedPriceType.TREND not in by_type
     assert by_type[SealedPriceType.FROM].price == pytest.approx(55.00)
+
+
+# ---------------------------------------------------------------------------
+# _safe_page_content
+# ---------------------------------------------------------------------------
+
+import asyncio
+from unittest.mock import AsyncMock
+
+from op_tcg.backend.crawling.spiders.cardmarket_sealed import _safe_page_content
+
+_NAVIGATING_ERROR = RuntimeError(
+    "Page.content: Unable to retrieve content because the page is navigating and changing the content."
+)
+
+
+def test_safe_page_content_retries_while_navigating():
+    page = AsyncMock()
+    page.content.side_effect = [_NAVIGATING_ERROR, _NAVIGATING_ERROR, "<html>ok</html>"]
+
+    assert asyncio.run(_safe_page_content(page)) == "<html>ok</html>"
+    assert page.content.await_count == 3
+    assert page.wait_for_load_state.await_count == 2
+
+
+def test_safe_page_content_raises_other_errors_immediately():
+    page = AsyncMock()
+    page.content.side_effect = RuntimeError("Target page, context or browser has been closed")
+
+    with pytest.raises(RuntimeError, match="closed"):
+        asyncio.run(_safe_page_content(page))
+    assert page.content.await_count == 1
+
+
+def test_safe_page_content_gives_up_after_max_attempts():
+    page = AsyncMock()
+    page.content.side_effect = _NAVIGATING_ERROR
+
+    with pytest.raises(RuntimeError, match="navigating"):
+        asyncio.run(_safe_page_content(page, max_attempts=3))
+    assert page.content.await_count == 3

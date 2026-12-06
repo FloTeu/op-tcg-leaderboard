@@ -389,7 +389,10 @@ async def _fetch_with_retry(
                         }
                     }
                 """)
-                await page.wait_for_load_state("networkidle", timeout=10_000)
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=10_000)
+                except Exception:
+                    logger.debug("networkidle timeout after scrolling %s — using images captured so far", url)
             return html, image_bytes_map
         except CloudflareBlockedError as exc:
             last_exc = exc
@@ -397,6 +400,28 @@ async def _fetch_with_retry(
         finally:
             await page.close()
     raise last_exc  # type: ignore[misc]
+
+
+async def _safe_page_content(browser_page, max_attempts: int = 5) -> str:
+    """
+    Return page HTML, tolerating in-flight navigations.
+
+    Playwright raises "Unable to retrieve content because the page is navigating" when
+    content() is called mid-navigation — e.g. right after Cloudflare's challenge resolves
+    and reloads the page. Wait for the new document to load and try again.
+    """
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return await browser_page.content()
+        except Exception as exc:
+            if "navigating" not in str(exc) or attempt == max_attempts:
+                raise
+            logger.debug("Page is navigating — waiting before reading content (attempt %d)", attempt)
+            try:
+                await browser_page.wait_for_load_state("domcontentloaded", timeout=15_000)
+            except Exception:
+                await browser_page.wait_for_timeout(1_000)
+    raise RuntimeError("unreachable")
 
 
 async def _fetch_page_html(browser_page, url: str, cf_wait_ms: int = 30_000) -> str:
@@ -410,7 +435,7 @@ async def _fetch_page_html(browser_page, url: str, cf_wait_ms: int = 30_000) -> 
     poll_interval = 2_000
     elapsed = 0
     while elapsed < cf_wait_ms:
-        html = await browser_page.content()
+        html = await _safe_page_content(browser_page)
         if not _is_cloudflare_challenge(html):
             # Cloudflare cleared — let JS finish rendering before capturing HTML.
             # Some pages (e.g. Promo Products) build the entire body via JavaScript
@@ -419,7 +444,7 @@ async def _fetch_page_html(browser_page, url: str, cf_wait_ms: int = 30_000) -> 
                 await browser_page.wait_for_load_state("networkidle", timeout=15_000)
             except Exception:
                 logger.debug("networkidle timeout on %s — returning current HTML", url)
-            return await browser_page.content()
+            return await _safe_page_content(browser_page)
         logger.debug("Cloudflare challenge active, waiting... (%dms elapsed)", elapsed)
         await browser_page.wait_for_timeout(poll_interval)
         elapsed += poll_interval
