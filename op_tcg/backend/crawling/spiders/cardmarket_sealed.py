@@ -31,14 +31,14 @@ PRODUCT_TYPE_URLS: dict[SealedProductType, str] = {
         f"{CARDMARKET_BASE}/en/OnePiece/Products/Booster-Boxes"
         f"?mode=gallery&searchMode=v1&idCategory=1624&idExpansion=0&sortBy=date_desc&perSite={ITEMS_PER_SITE}"
     ),
-    # SealedProductType.PROMO: (
-    #     f"{CARDMARKET_BASE}/en/OnePiece/Products/Promo-Products"
-    #     f"?searchMode=v1&idCategory=1628&idExpansion=0&sortBy=date_desc&perSite={ITEMS_PER_SITE}"
-    # ),
-    # SealedProductType.PRECONSTRUCTED_DECK: (
-    #     f"{CARDMARKET_BASE}/en/OnePiece/Products/Preconstructed-Decks"
-    #     f"?searchMode=v1&sortBy=date_desc"
-    # ),
+    SealedProductType.PROMO: (
+        f"{CARDMARKET_BASE}/en/OnePiece/Products/Promo-Products"
+        f"?searchMode=v1&idCategory=1628&idExpansion=0&sortBy=date_desc&perSite={ITEMS_PER_SITE}"
+    ),
+    SealedProductType.PRECONSTRUCTED_DECK: (
+        f"{CARDMARKET_BASE}/en/OnePiece/Products/Preconstructed-Decks"
+        f"?searchMode=v1&sortBy=date_desc"
+    ),
 }
 
 # Language keywords to detect in product names (case-insensitive).
