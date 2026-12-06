@@ -926,6 +926,22 @@ class ChartManager {
 
     // Largest-Triangle-Three-Buckets downsampling — preserves visual shape while
     // reducing point count to `threshold` when a series has too many data points.
+    /**
+     * Legend click that selects instead of hides: the first click shows only the clicked dataset,
+     * further clicks add or remove datasets, and removing the last selected one shows all again.
+     */
+    _selectLegendDataset(chart, idx) {
+        const indices = chart.data.datasets.map((_, j) => j);
+        const visible = indices.filter(j => chart.isDatasetVisible(j));
+        if (visible.length === indices.length) {
+            indices.forEach(j => { j === idx ? chart.show(j) : chart.hide(j); });
+        } else if (chart.isDatasetVisible(idx)) {
+            visible.length === 1 ? indices.forEach(j => chart.show(j)) : chart.hide(idx);
+        } else {
+            chart.show(idx);
+        }
+    }
+
     _lttbDownsample(data, threshold, getY = p => p.eur_price ?? p.usd_price ?? 0) {
         const n = data.length;
         if (n <= threshold) return data;
@@ -1116,6 +1132,7 @@ class ChartManager {
                         legend: {
                             display: showLegend,
                             position: 'top',
+                            onClick: (e, legendItem, legend) => this._selectLegendDataset(legend.chart, legendItem.datasetIndex),
                             labels: {
                                 color: '#E5E7EB',
                                 font: {
@@ -1293,6 +1310,7 @@ class ChartManager {
                         legend: {
                             display: showLegend,
                             position: 'top',
+                            onClick: (e, legendItem, legend) => this._selectLegendDataset(legend.chart, legendItem.datasetIndex),
                             labels: { color: '#E5E7EB', font: { size: 12 }, usePointStyle: true, pointStyle: 'circle', padding: 20, boxWidth: 10, boxHeight: 10 }
                         },
                         tooltip: {
@@ -1526,18 +1544,8 @@ class ChartManager {
                     label.style.cssText = 'color:#E5E7EB;font-size:11px;white-space:nowrap;';
                     item.appendChild(swatch);
                     item.appendChild(label);
-                    item.addEventListener('click', function() {
-                        const idx = parseInt(this.dataset.index);
-                        const total = chart.data.datasets.length;
-                        const visible = chart.data.datasets.map((_, j) => j).filter(j => chart.isDatasetVisible(j));
-                        if (visible.length === total) {
-                            chart.data.datasets.forEach((_, j) => { j === idx ? chart.show(j) : chart.hide(j); });
-                        } else if (chart.isDatasetVisible(idx)) {
-                            const rest = visible.filter(j => j !== idx);
-                            rest.length === 0 ? chart.data.datasets.forEach((_, j) => chart.show(j)) : chart.hide(idx);
-                        } else {
-                            chart.show(idx);
-                        }
+                    item.addEventListener('click', () => {
+                        this._selectLegendDataset(chart, i);
                         legendEl.querySelectorAll('[data-index]').forEach(el => {
                             el.style.opacity = chart.isDatasetVisible(parseInt(el.dataset.index)) ? '1' : '0.35';
                         });
