@@ -4,7 +4,7 @@ from op_tcg.backend.db import get_watchlist, get_user_settings, get_decklist_wat
 from op_tcg.frontend.components.watchlist_toggle import create_watchlist_toggle
 from op_tcg.frontend.components.decklist_watchlist_toggle import create_decklist_watchlist_toggle
 from op_tcg.frontend.utils.card_price import get_marketplace_link
-from op_tcg.frontend.utils.extract import get_card_lookup_by_id_and_aa, get_card_id_card_data_lookup, get_sealed_product_prices, get_watchlist_price_changes
+from op_tcg.frontend.utils.extract import get_card_lookup_by_id_and_aa, get_card_id_card_data_lookup, get_sealed_watchlist_totals, get_watchlist_price_changes
 from op_tcg.frontend.api.routes.watchlist import _pp_display
 from op_tcg.frontend.components.loading import create_loading_spinner
 from op_tcg.backend.models.cards import CardCurrency
@@ -823,17 +823,9 @@ def watchlist_page(request):
 
     # Add sealed product values to totals (tag filter applied to sealed too)
     sealed_count = len(sealed_wl_entries)
-    if sealed_wl_entries:
-        s_eur = {(p['id'], p.get('marketplace', 'cardmarket')): p.get('from_price') or 0.0
-                 for p in get_sealed_product_prices(CardCurrency.EURO) if p.get('id')}
-        s_usd = {(p['id'], p.get('marketplace', 'cardmarket')): p.get('from_price') or 0.0
-                 for p in get_sealed_product_prices(CardCurrency.US_DOLLAR) if p.get('id')}
-        for entry in sealed_wl_entries:
-            pid = entry.get('product_id', '')
-            mkt = entry.get('marketplace', 'cardmarket')
-            qty = max(1, int(entry.get('quantity', 1)))
-            total_eur += s_eur.get((pid, mkt), 0.0) * qty
-            total_usd += s_usd.get((pid, mkt), 0.0) * qty
+    sealed_eur, sealed_usd = get_sealed_watchlist_totals(sealed_wl_entries)
+    total_eur += sealed_eur
+    total_usd += sealed_usd
 
     reverse = (sort_order == 'desc')
     if sort_by == 'price':

@@ -1000,17 +1000,35 @@ def create_price_development_chart(container_id: str, price_data: dict[str, list
     )
 
 
-def create_sealed_price_development_chart(container_id: str, price_data: dict[str, list[dict]], symbol: str = "€") -> ft.Div:
-    """Creates a FROM/TREND price chart for sealed products using Chart.js."""
-    from_data = price_data.get('from', [])
-    trend_data = price_data.get('trend', [])
+def create_sealed_price_development_chart(container_id: str, price_data: dict[str, list[dict]], symbol: str = "€",
+                                          market_data: dict[str, list[dict]] | None = None) -> ft.Div:
+    """Creates a sealed product price chart using Chart.js.
 
-    all_dates = sorted({item['date'] for item in from_data + trend_data})
-
-    from_map = {item['date']: item['price'] for item in from_data}
-    trend_map = {item['date']: item['price'] for item in trend_data}
-
-    chart_data = [{'date': d, 'from_price': from_map.get(d), 'trend_price': trend_map.get(d)} for d in all_dates]
+    market_data: optional market value history as {'eur': [{'date', 'price'}, ...], 'usd': [...]}. If it holds any
+    prices, only the market lines are drawn (Cardmarket € and TCGplayer $); otherwise the FROM/TREND lines of
+    price_data in the given currency.
+    """
+    if market_data and any(market_data.values()):
+        series = {
+            'market_eur_price': market_data.get('eur', []),
+            'market_usd_price': market_data.get('usd', []),
+        }
+    else:
+        series = {
+            'from_price': price_data.get('from', []),
+            'trend_price': price_data.get('trend', []),
+        }
+    # Date-indexed prices per series, merged on the union of all dates. A series without a price on a date carries
+    # its last known price forward (e.g. one marketplace updated on a day the other wasn't); dates before a
+    # series' first price stay None.
+    price_maps = {key: {item['date']: item['price'] for item in items} for key, items in series.items()}
+    last_known: dict[str, float | None] = dict.fromkeys(price_maps)
+    chart_data = []
+    for d in sorted(set().union(*price_maps.values())):
+        for key, price_map in price_maps.items():
+            if price_map.get(d) is not None:
+                last_known[key] = price_map[d]
+        chart_data.append({'date': d, **last_known})
 
     config = {'data': chart_data, 'symbol': symbol}
 

@@ -246,6 +246,8 @@ CARDNEXUS_LANGUAGE_MAP: dict[str, OPTcgLanguage] = {
     "ja": OPTcgLanguage.JP,
 }
 
+# Finish assumed when a CardNexus record omits one (price history days, external id entries).
+CARDNEXUS_DEFAULT_FINISH = "Standard"
 
 _TCGPLAYER_PRODUCT_PATH_RE = re.compile(r"/product/(\d+)")
 _TCGPLAYER_LEADING_ID_RE = re.compile(r"^(\d+)")
@@ -289,15 +291,17 @@ def build_tcgplayer_id_lookup(marketplace_urls: list[dict]) -> dict[str, list[tu
     return lookup
 
 
-def extract_cardnexus_external_ids_by_finish(product: dict, marketplace: str) -> dict[str | None, str]:
+def extract_cardnexus_external_ids_by_finish(product: dict, marketplace: str) -> dict[str, str]:
     """Pull the numeric product ids CardNexus lists for a catalog record under
     `externalIds.<marketplace>`, keyed by finish (e.g. 'Standard', 'Foil').
 
     Usually a single entry, but foil/parallel finishes can be split across separate
-    marketplace listings, each with their own id.
+    marketplace listings, each with their own id. Entries without a finish fall back
+    to CARDNEXUS_DEFAULT_FINISH.
     """
     entries = (product.get("externalIds") or {}).get(marketplace) or []
-    return {entry.get("finish"): str(entry["id"]) for entry in entries if entry.get("id") is not None}
+    return {entry.get("finish") or CARDNEXUS_DEFAULT_FINISH: str(entry["id"])
+            for entry in entries if entry.get("id") is not None}
 
 
 def extract_cardnexus_tcgplayer_ids(product: dict) -> list[str]:
@@ -323,8 +327,10 @@ def resolve_product_mapping_by_tcgplayer_id(
     language(s) instead of assuming every language CardNexus lists for a product
     shares the same card_id/aa_version.
 
-    One row is produced per language the product lists that we track (see
-    CARDNEXUS_LANGUAGE_MAP) — a product with no recognized language yields no rows.
+    One matched row is produced per (language, finish) — a product listing separate
+    TCGplayer ids for 'Standard' and 'Foil' can match two different prints of ours —
+    and one unmatched row per remaining language the product lists that we track (see
+    CARDNEXUS_LANGUAGE_MAP); a product with no recognized language yields no rows.
     Each row also carries the tcgplayer_id/cardmarket_id for its finish (matched off
     the same finish key, falling back to the first listed cardmarket id), so a direct
     Cardmarket/TCGplayer product link can be built straight from the mapping table.
@@ -338,40 +344,44 @@ def resolve_product_mapping_by_tcgplayer_id(
 
     tcgplayer_by_finish = extract_cardnexus_external_ids_by_finish(product, "tcgplayer")
     cardmarket_by_finish = extract_cardnexus_external_ids_by_finish(product, "cardmarket")
-    fallback_cardmarket_id = next(iter(cardmarket_by_finish.values()), None)
+    fallback_cardmarket_finish, fallback_cardmarket_id = next(
+        iter(cardmarket_by_finish.items()), (CARDNEXUS_DEFAULT_FINISH, None)
+    )
 
     if not tcgplayer_by_finish:
         return [
             CardNexusCardProductMapping(
-                product_id=product_id, language=language, matched=False, match_method="no_external_id",
-                cardmarket_id=fallback_cardmarket_id,
+                product_id=product_id, language=language, finish=fallback_cardmarket_finish,
+                matched=False, match_method="no_external_id", cardmarket_id=fallback_cardmarket_id,
             )
             for language in recognized_languages
         ]
 
-    seen: set[tuple[OPTcgLanguage, str, int]] = set()
-    matches: list[CardNexusCardProductMapping] = []
+    matches_by_key: dict[tuple[OPTcgLanguage, str], CardNexusCardProductMapping] = {}
     for finish, tcgplayer_id in tcgplayer_by_finish.items():
         cardmarket_id = cardmarket_by_finish.get(finish, fallback_cardmarket_id)
         for card_id, language, aa_version in tcgplayer_id_to_cards.get(tcgplayer_id, []):
             if language not in recognized_languages:
                 continue
-            key = (language, card_id, aa_version)
-            if key in seen:
+            key = (language, finish)
+            if key in matches_by_key:
+                logger.warning("CardNexus product %s (%s, %s) matches several of our cards via TCGplayer id %s — "
+                               "keeping %s, ignoring %s v%s", product_id, language, finish, tcgplayer_id,
+                               matches_by_key[key].card_id, card_id, aa_version)
                 continue
-            seen.add(key)
-            matches.append(CardNexusCardProductMapping(
-                product_id=product_id, language=language, card_id=card_id, aa_version=aa_version,
+            matches_by_key[key] = CardNexusCardProductMapping(
+                product_id=product_id, language=language, finish=finish, card_id=card_id, aa_version=aa_version,
                 tcgplayer_id=tcgplayer_id, cardmarket_id=cardmarket_id,
                 matched=True, match_method="tcgplayer_id",
-            ))
+            )
+    matches = list(matches_by_key.values())
 
     matched_languages = {m.language for m in matches}
-    fallback_tcgplayer_id = next(iter(tcgplayer_by_finish.values()), None)
+    fallback_finish, fallback_tcgplayer_id = next(iter(tcgplayer_by_finish.items()))
     unmatched = [
         CardNexusCardProductMapping(
-            product_id=product_id, language=language, matched=False, match_method="no_match",
-            tcgplayer_id=fallback_tcgplayer_id, cardmarket_id=fallback_cardmarket_id,
+            product_id=product_id, language=language, finish=fallback_finish, matched=False, match_method="no_match",
+            tcgplayer_id=fallback_tcgplayer_id, cardmarket_id=cardmarket_by_finish.get(fallback_finish, fallback_cardmarket_id),
         )
         for language in recognized_languages if language not in matched_languages
     ]
@@ -548,7 +558,7 @@ def flatten_price_history(product_id: str, history_response: dict) -> list[CardN
         rows.append(CardNexusPrice(
             product_id=product_id,
             marketplace=marketplace_enum,
-            finish=day.get("finish") or "Standard",
+            finish=day.get("finish") or CARDNEXUS_DEFAULT_FINISH,
             date=day_date,
             currency=_HISTORY_MARKETPLACE_CURRENCY.get(marketplace_raw),
             low=day.get("low"),

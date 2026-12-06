@@ -926,6 +926,22 @@ class ChartManager {
 
     // Largest-Triangle-Three-Buckets downsampling — preserves visual shape while
     // reducing point count to `threshold` when a series has too many data points.
+    /**
+     * Legend click that selects instead of hides: the first click shows only the clicked dataset,
+     * further clicks add or remove datasets, and removing the last selected one shows all again.
+     */
+    _selectLegendDataset(chart, idx) {
+        const indices = chart.data.datasets.map((_, j) => j);
+        const visible = indices.filter(j => chart.isDatasetVisible(j));
+        if (visible.length === indices.length) {
+            indices.forEach(j => { j === idx ? chart.show(j) : chart.hide(j); });
+        } else if (chart.isDatasetVisible(idx)) {
+            visible.length === 1 ? indices.forEach(j => chart.show(j)) : chart.hide(idx);
+        } else {
+            chart.show(idx);
+        }
+    }
+
     _lttbDownsample(data, threshold, getY = p => p.eur_price ?? p.usd_price ?? 0) {
         const n = data.length;
         if (n <= threshold) return data;
@@ -984,7 +1000,7 @@ class ChartManager {
         const hasReleases = Object.keys(releasesByDate).length > 0;
 
         // Downsample to at most 40 points when the series is dense
-        const SMOOTH_THRESHOLD = 40;
+        const SMOOTH_THRESHOLD = 30;
         const displayData = data.length > SMOOTH_THRESHOLD
             ? this._lttbDownsample(data, SMOOTH_THRESHOLD)
             : data;
@@ -1116,6 +1132,7 @@ class ChartManager {
                         legend: {
                             display: showLegend,
                             position: 'top',
+                            onClick: (e, legendItem, legend) => this._selectLegendDataset(legend.chart, legendItem.datasetIndex),
                             labels: {
                                 color: '#E5E7EB',
                                 font: {
@@ -1230,9 +1247,10 @@ class ChartManager {
             showLegend = true,
         } = config;
 
-        const SMOOTH_THRESHOLD = 40;
+        const SMOOTH_THRESHOLD = 30;
         const displayData = data.length > SMOOTH_THRESHOLD
-            ? this._lttbDownsample(data, SMOOTH_THRESHOLD, p => p.from_price ?? p.trend_price ?? 0)
+            ? this._lttbDownsample(data, SMOOTH_THRESHOLD,
+                p => p.market_eur_price ?? p.market_usd_price ?? p.from_price ?? p.trend_price ?? 0)
             : data;
 
         this.destroyChart(containerId);
@@ -1249,15 +1267,24 @@ class ChartManager {
                 canvas.height = containerEl.clientHeight;
             }
 
+            // One line per series with data. The server sends either the market value lines (both marketplaces,
+            // only reported twice a week, so sparse points are joined by spanGaps) or the FROM/TREND lines.
+            const series = [
+                { key: 'market_eur_price', label: 'Cardmarket (€)', symbol: '€', color: '#10B981', fill: 'rgba(16,185,129,0.08)' },
+                { key: 'market_usd_price', label: 'TCGplayer ($)', symbol: '$', color: '#38bdf8', fill: 'rgba(56,189,248,0.08)' },
+                { key: 'from_price', label: 'FROM (lowest listing)', symbol, color: '#10B981', fill: 'rgba(16,185,129,0.08)' },
+                { key: 'trend_price', label: 'TREND (30d avg)', symbol, color: '#f59e0b', fill: 'rgba(245,158,11,0.08)' },
+            ];
             const datasets = [];
-
-            const fromData = displayData.map(d => d.from_price);
-            if (fromData.some(p => p !== null && p !== undefined)) {
+            series.forEach(s => {
+                const values = displayData.map(d => d[s.key] ?? null);
+                if (!values.some(p => p !== null)) return;
                 datasets.push({
-                    label: 'FROM (lowest listing)',
-                    data: fromData,
-                    borderColor: '#10B981',
-                    backgroundColor: 'rgba(16,185,129,0.08)',
+                    label: s.label,
+                    currencySymbol: s.symbol,
+                    data: values,
+                    borderColor: s.color,
+                    backgroundColor: s.fill,
                     tension: 0.3,
                     pointRadius: 3,
                     pointHoverRadius: 5,
@@ -1265,29 +1292,10 @@ class ChartManager {
                     spanGaps: true,
                     segment: { borderDash: ctx => !ctx.p0.raw || !ctx.p1.raw ? [6,6] : undefined },
                     pointStyle: 'circle',
-                    pointBackgroundColor: fromData.map(p => p === null ? 'transparent' : '#10B981'),
-                    pointBorderColor: fromData.map(() => '#10B981'),
+                    pointBackgroundColor: values.map(p => p === null ? 'transparent' : s.color),
+                    pointBorderColor: s.color,
                 });
-            }
-
-            const trendData = displayData.map(d => d.trend_price);
-            if (trendData.some(p => p !== null && p !== undefined)) {
-                datasets.push({
-                    label: 'TREND (30d avg)',
-                    data: trendData,
-                    borderColor: '#f59e0b',
-                    backgroundColor: 'rgba(245,158,11,0.08)',
-                    tension: 0.3,
-                    pointRadius: 3,
-                    pointHoverRadius: 5,
-                    borderWidth: 2,
-                    spanGaps: true,
-                    segment: { borderDash: ctx => !ctx.p0.raw || !ctx.p1.raw ? [6,6] : undefined },
-                    pointStyle: 'circle',
-                    pointBackgroundColor: trendData.map(p => p === null ? 'transparent' : '#f59e0b'),
-                    pointBorderColor: trendData.map(() => '#f59e0b'),
-                });
-            }
+            });
 
             const chart = new Chart(canvas, {
                 type: 'line',
@@ -1302,6 +1310,7 @@ class ChartManager {
                         legend: {
                             display: showLegend,
                             position: 'top',
+                            onClick: (e, legendItem, legend) => this._selectLegendDataset(legend.chart, legendItem.datasetIndex),
                             labels: { color: '#E5E7EB', font: { size: 12 }, usePointStyle: true, pointStyle: 'circle', padding: 20, boxWidth: 10, boxHeight: 10 }
                         },
                         tooltip: {
@@ -1317,7 +1326,7 @@ class ChartManager {
                                 label: ctx => {
                                     const v = ctx.parsed.y;
                                     if (v === null || v === undefined) return ctx.dataset.label + ': No data';
-                                    return ctx.dataset.label + ': ' + symbol + v.toFixed(2);
+                                    return ctx.dataset.label + ': ' + ctx.dataset.currencySymbol + v.toFixed(2);
                                 }
                             }
                         }
@@ -1535,18 +1544,8 @@ class ChartManager {
                     label.style.cssText = 'color:#E5E7EB;font-size:11px;white-space:nowrap;';
                     item.appendChild(swatch);
                     item.appendChild(label);
-                    item.addEventListener('click', function() {
-                        const idx = parseInt(this.dataset.index);
-                        const total = chart.data.datasets.length;
-                        const visible = chart.data.datasets.map((_, j) => j).filter(j => chart.isDatasetVisible(j));
-                        if (visible.length === total) {
-                            chart.data.datasets.forEach((_, j) => { j === idx ? chart.show(j) : chart.hide(j); });
-                        } else if (chart.isDatasetVisible(idx)) {
-                            const rest = visible.filter(j => j !== idx);
-                            rest.length === 0 ? chart.data.datasets.forEach((_, j) => chart.show(j)) : chart.hide(idx);
-                        } else {
-                            chart.show(idx);
-                        }
+                    item.addEventListener('click', () => {
+                        this._selectLegendDataset(chart, i);
                         legendEl.querySelectorAll('[data-index]').forEach(el => {
                             el.style.opacity = chart.isDatasetVisible(parseInt(el.dataset.index)) ? '1' : '0.35';
                         });

@@ -32,15 +32,16 @@ class SealedProduct(BQTableBaseModel):
     release_date: date | None = Field(default=None, description="Product release date if available")
 
 
-def sealed_product_gcs_path(product_id: str, image_url: str) -> str:
+def sealed_product_gcs_path(product_id: str, image_bytes: bytes) -> str:
     """Compute the GCS blob path for a sealed product image.
 
-    The URL hash is embedded in the filename so that if the source image_url
-    changes the path changes too, enabling change detection without a separate field.
+    A hash of the source image *content* is embedded in the filename. Cardmarket keeps
+    the same image URL when it swaps a placeholder for the real product image, so only
+    the content reveals a change. A new image yields a new path (and busts CDN caches).
     Images are always stored as WebP regardless of the source format.
     """
-    url_hash = hashlib.md5(image_url.encode()).hexdigest()[:8]
-    return f"sealed/images/{product_id}_{url_hash}.webp"
+    content_hash = hashlib.md5(image_bytes).hexdigest()[:8]
+    return f"sealed/images/{product_id}_{content_hash}.webp"
 
 
 class SealedPriceType(StrEnum):
