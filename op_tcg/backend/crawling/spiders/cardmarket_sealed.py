@@ -31,14 +31,14 @@ PRODUCT_TYPE_URLS: dict[SealedProductType, str] = {
         f"{CARDMARKET_BASE}/en/OnePiece/Products/Booster-Boxes"
         f"?mode=gallery&searchMode=v1&idCategory=1624&idExpansion=0&sortBy=date_desc&perSite={ITEMS_PER_SITE}"
     ),
-    SealedProductType.PROMO: (
-        f"{CARDMARKET_BASE}/en/OnePiece/Products/Promo-Products"
-        f"?searchMode=v1&idCategory=1628&idExpansion=0&sortBy=date_desc&perSite={ITEMS_PER_SITE}"
-    ),
-    SealedProductType.PRECONSTRUCTED_DECK: (
-        f"{CARDMARKET_BASE}/en/OnePiece/Products/Preconstructed-Decks"
-        f"?searchMode=v1&sortBy=date_desc"
-    ),
+    # SealedProductType.PROMO: (
+    #     f"{CARDMARKET_BASE}/en/OnePiece/Products/Promo-Products"
+    #     f"?searchMode=v1&idCategory=1628&idExpansion=0&sortBy=date_desc&perSite={ITEMS_PER_SITE}"
+    # ),
+    # SealedProductType.PRECONSTRUCTED_DECK: (
+    #     f"{CARDMARKET_BASE}/en/OnePiece/Products/Preconstructed-Decks"
+    #     f"?searchMode=v1&sortBy=date_desc"
+    # ),
 }
 
 # Language keywords to detect in product names (case-insensitive).
@@ -333,31 +333,28 @@ async def _create_warmed_context(browser, cf_wait_ms: int = 60_000):
 
 async def _fetch_with_retry(
     context, url: str, max_retries: int = 3, cf_wait_ms: int = 60000,
-    skip_image_urls: set[str] | None = None,
+    capture_images: bool = False,
 ) -> tuple[str, dict[str, bytes]]:
     """
     Fetch *url* via a fresh page within *context*, retrying up to *max_retries* times
     on CloudflareBlockedError. Pages share the context's cf_clearance cookie so CF
     should not re-challenge on subsequent navigations within the same context.
 
-    When *skip_image_urls* is provided (not None), image responses from the Cardmarket
-    CDN are intercepted and returned alongside the HTML — except for URLs already in
-    *skip_image_urls* (already uploaded to GCS with the same source URL).
+    When *capture_images* is True, image responses from the Cardmarket CDN are
+    intercepted and returned alongside the HTML. The browser downloads them anyway to
+    render the page, so capturing every image costs no extra network I/O.
 
     Returns (html, image_bytes_map) where image_bytes_map is empty when
-    skip_image_urls is None.
+    capture_images is False.
     """
-    capture_images = skip_image_urls is not None
     last_exc: CloudflareBlockedError | None = None
     for attempt in range(1, max_retries + 1):
         image_bytes_map: dict[str, bytes] = {}
         page = await context.new_page()
 
         if capture_images:
-            async def _on_response(response, _map=image_bytes_map, _skip=skip_image_urls):
+            async def _on_response(response, _map=image_bytes_map):
                 if "product-images.s3.cardmarket.com" in response.url:
-                    if response.url in _skip:
-                        return
                     try:
                         body = await response.body()
                         if body:
@@ -470,25 +467,27 @@ async def _process_images(
 
     Images are pre-captured via network interception in _fetch_with_retry so that
     the browser's Referer header (cardmarket.com) satisfies the CDN access policy.
-    Skips products whose image_url has not changed since the last run.
+    Change detection uses a hash of the image content (embedded in the blob path),
+    because Cardmarket reuses the same image URL when it replaces a placeholder image.
+    Skips the upload when the stored GCS image already has the same content hash.
     """
     uploaded = skipped = missing = 0
     for product, _ in results:
         if not product.image_url:
             continue
-        blob_path = sealed_product_gcs_path(product.id, product.image_url)
         cache_key = f"{product.id}_{product.marketplace}_{product.language}"
         existing = existing_gcs_urls.get(cache_key, "")
-
-        if existing and blob_path in existing:
-            product.gcs_image_url = existing
-            skipped += 1
-            continue
 
         image_bytes = image_bytes_map.get(product.image_url)
         if not image_bytes:
             logger.warning("no captured bytes for %s (%s) — image may be lazy-loaded off-screen", product.id, product.image_url)
             missing += 1
+            continue
+
+        blob_path = sealed_product_gcs_path(product.id, image_bytes)
+        if existing and existing.endswith(blob_path):
+            product.gcs_image_url = existing
+            skipped += 1
             continue
 
         try:
@@ -502,32 +501,21 @@ async def _process_images(
     logger.info("images: %d uploaded, %d skipped (unchanged), %d missing from capture", uploaded, skipped, missing)
 
 
-async def get_already_uploaded_image_urls(bq_client: BigQueryClient ) -> tuple[dict[str, str], set[str]]:
+async def get_existing_gcs_urls(bq_client: BigQueryClient) -> dict[str, str]:
+    """Return {"<id>_<marketplace>_<language>": gcs_image_url} for products with a stored image."""
     existing_gcs_urls: dict[str, str] = {}
-    already_uploaded_image_urls: set[str] = set()
 
     table_ref = f"{bq_client.project}.{SealedProduct.get_dataset_id()}.{SealedProduct.__tablename__}"
     try:
-        df = bq_client.query_and_wait(
-            f"SELECT id, marketplace, language, image_url, gcs_image_url FROM `{table_ref}` WHERE gcs_image_url IS NOT NULL"
-        ).to_dataframe()
-        for _, row in df.iterrows():
-            key = f"{row['id']}_{row['marketplace']}_{row['language']}"
-            gcs_url = row["gcs_image_url"] or ""
-            src_url = row["image_url"] or ""
-            existing_gcs_urls[key] = gcs_url
-            # Mark this source URL as already uploaded if the hash still matches
-            if src_url and gcs_url:
-                expected_path = sealed_product_gcs_path(row["id"], src_url)
-                if expected_path in gcs_url:
-                    already_uploaded_image_urls.add(src_url)
-        logger.info(
-            "Loaded %d existing GCS URLs; %d source URLs already current — will skip their captures",
-            len(existing_gcs_urls), len(already_uploaded_image_urls),
+        rows = bq_client.query_and_wait(
+            f"SELECT id, marketplace, language, gcs_image_url FROM `{table_ref}` WHERE gcs_image_url IS NOT NULL"
         )
+        for row in rows:
+            existing_gcs_urls[f"{row['id']}_{row['marketplace']}_{row['language']}"] = row["gcs_image_url"]
+        logger.info("Loaded %d existing GCS image URLs", len(existing_gcs_urls))
     except Exception as exc:
         logger.warning("Could not load existing gcs_image_url values: %s", exc)
-    return existing_gcs_urls, already_uploaded_image_urls
+    return existing_gcs_urls
 
 
 async def crawl_cardmarket_sealed(
@@ -546,9 +534,9 @@ async def crawl_cardmarket_sealed(
         python -m camoufox fetch
 
     Args:
-        upload_images: If True, download each product image via the browser session and
-            upload to GCS. Only downloads when the image_url has changed since the last run
-            (detected via URL hash in the GCS blob name). Requires GOOGLE_CLOUD_PROJECT.
+        upload_images: If True, capture each product image from the browser session and
+            upload it to GCS. Only uploads when the image content has changed since the last
+            run (detected via content hash in the GCS blob name). Requires GOOGLE_CLOUD_PROJECT.
     """
     from camoufox.async_api import AsyncCamoufox
 
@@ -569,7 +557,7 @@ async def crawl_cardmarket_sealed(
     bucket_name = f"{bq_client.project}-public"
     gcs_client = StorageClient()
     if upload_images:
-        existing_gcs_urls, already_uploaded_image_urls = await get_already_uploaded_image_urls(bq_client)
+        existing_gcs_urls = await get_existing_gcs_urls(bq_client)
 
     all_results: list[tuple[SealedProduct, list[SealedProductPrice]]] = []
 
@@ -599,7 +587,7 @@ async def crawl_cardmarket_sealed(
                     try:
                         html, image_bytes_map = await _fetch_with_retry(
                             context, url,
-                            skip_image_urls=already_uploaded_image_urls if upload_images else None,
+                            capture_images=upload_images,
                         )
                     except CloudflareBlockedError:
                         # All per-page retries failed — rotate to a fresh context with a
@@ -610,7 +598,7 @@ async def crawl_cardmarket_sealed(
                         try:
                             html, image_bytes_map = await _fetch_with_retry(
                                 context, url, max_retries=1,
-                                skip_image_urls=already_uploaded_image_urls if upload_images else None,
+                                capture_images=upload_images,
                             )
                         except CloudflareBlockedError:
                             raise  # second context also blocked — Cloud Run Job must exit non-zero
