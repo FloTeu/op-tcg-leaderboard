@@ -255,6 +255,51 @@ def remove_from_sealed_watchlist(user_id: str, product_id: str, marketplace: str
     db.collection('users').document(user_id).collection('sealed_watchlist').document(doc_id).delete()
 
 
+def rename_sealed_watchlist_product(db, old_product_id: str, new_product_id: str, marketplace: str = "cardmarket") -> int:
+    """Move every user's sealed watchlist entry from *old_product_id* to *new_product_id*.
+
+    Used when Cardmarket renames a product (its URL slug changes). If a user already
+    watches the new id, the entries are merged: quantities added, tags combined, and the
+    new entry's purchase price kept unless it has none. Returns the number of moved entries.
+    """
+    from google.api_core.exceptions import FailedPrecondition
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    group = db.collection_group('sealed_watchlist')
+    try:
+        docs = list(group.where(filter=FieldFilter('product_id', '==', old_product_id)).stream())
+    except FailedPrecondition:
+        # Collection-group field index missing — renames are rare, so scanning is acceptable.
+        docs = [d for d in group.stream() if (d.to_dict() or {}).get('product_id') == old_product_id]
+    docs = [d for d in docs if (d.to_dict() or {}).get('marketplace', 'cardmarket') == marketplace]
+
+    batch = db.batch()
+    for i, doc in enumerate(docs):
+        if i and i % 200 == 0:  # 2 writes per entry; Firestore caps a batch at 500 writes
+            batch.commit()
+            batch = db.batch()
+        data = doc.to_dict()
+        target_ref = doc.reference.parent.document(f"{new_product_id}__{marketplace}")
+        target = target_ref.get()
+        if target.exists:
+            existing = target.to_dict()
+            tags = list(dict.fromkeys((existing.get('tags') or []) + (data.get('tags') or [])))
+            purchase_price = existing.get('purchase_price')
+            if purchase_price is None:
+                purchase_price = data.get('purchase_price')
+            batch.update(target_ref, {
+                'quantity': (existing.get('quantity') or 1) + (data.get('quantity') or 1),
+                'tags': tags or [DEFAULT_WATCHLIST_TAG],
+                'purchase_price': purchase_price,
+            })
+        else:
+            batch.set(target_ref, {**data, 'product_id': new_product_id})
+        batch.delete(doc.reference)
+    if docs:
+        batch.commit()
+    return len(docs)
+
+
 def get_sealed_watchlist(user_id: str) -> list[dict]:
     """Retrieves the user's sealed product watchlist."""
     db = get_db()

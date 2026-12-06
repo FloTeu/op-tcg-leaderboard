@@ -279,6 +279,7 @@ async def crawl_sealed_products(product_types: tuple[str, ...], upload_images: b
         optcg crawl cardmarket sealed-products --upload-images
     """
     from op_tcg.backend.crawling.pipelines import SealedProductPipeline
+    from op_tcg.backend.db import get_db
     from op_tcg.backend.crawling.spiders.cardmarket_sealed import crawl_cardmarket_sealed
 
     selected_types: list[SealedProductType] = (
@@ -291,7 +292,7 @@ async def crawl_sealed_products(product_types: tuple[str, ...], upload_images: b
         bq_client = bigquery.Client(location="europe-west1")
         product_table = get_or_create_table(SealedProduct, client=bq_client)
         price_table = get_or_create_table(SealedProductPrice, client=bq_client)
-        pipeline = SealedProductPipeline(bq_client, product_table, price_table)
+        pipeline = SealedProductPipeline(bq_client, product_table, price_table, firestore_db=get_db())
 
         results = await crawl_cardmarket_sealed(product_types=selected_types, upload_images=upload_images)
 
